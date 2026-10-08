@@ -1,4 +1,5 @@
 #include "inicializar.h"
+#include "config.h"
 
 #include <commons/config.h>
 #include <commons/string.h>
@@ -35,6 +36,10 @@ void inicializar(char* ruta_config, char* path_job_inicial) {
     config->log_level        = leer_clave_obligatoria("LOG_LEVEL");
     config->path_job_inicial = string_duplicate(path_job_inicial);
 
+    // Inicializar campos CC2 en 0/NULL (se completan en config_leer)
+    config->algoritmo = NULL;
+    config->rr_quantum = 0;
+
     t_log_level nivel = log_level_from_string(config->log_level);
     if (((int) nivel) == -1) {
         fprintf(stderr, "LOG_LEVEL inválido: %s\n", config->log_level);
@@ -48,7 +53,10 @@ void inicializar(char* ruta_config, char* path_job_inicial) {
     }
 
     log_info(logger, "Planificador inicializado (LOG_LEVEL=%s)", config->log_level);
-    log_info(logger, "Job inicial: %s (se planificará desde CC2)", config->path_job_inicial);
+    log_info(logger, "Job inicial: %s", config->path_job_inicial);
+
+    // Parsear config CC2
+    config_leer(ruta_config);
 }
 
 void finalizar(void) {
@@ -63,6 +71,7 @@ void finalizar(void) {
         free(config->puerto_storage);
         free(config->log_level);
         free(config->path_job_inicial);
+        free(config->algoritmo);
         free(config);
     }
     if (config_commons != NULL) {

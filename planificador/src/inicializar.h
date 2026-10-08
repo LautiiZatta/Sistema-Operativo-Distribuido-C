@@ -7,6 +7,7 @@
  * @struct t_config_planificador
  * @brief Configuración del Planificador para CC1 (arranque de servidor +
  *        conexiones salientes a Placa y Storage).
+ *        CC2 agrega: algoritmo, rr_quantum.
  */
 typedef struct {
     char* puerto_escucha;      //!< Servidor para los Cores.
@@ -16,6 +17,9 @@ typedef struct {
     char* puerto_storage;
     char* log_level;
     char* path_job_inicial;    //!< 2do parámetro de ejecución. Se usa desde CC2.
+    // CC2
+    char* algoritmo;           // "FIFO" | "RR"
+    int rr_quantum;            // ms (solo si RR)
 } t_config_planificador;
 
 extern t_log* logger;

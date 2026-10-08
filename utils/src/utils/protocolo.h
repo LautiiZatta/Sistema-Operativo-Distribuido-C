@@ -7,6 +7,7 @@
  * @file protocolo.h
  * @brief Semántica de mensajes del TP: identidades de módulo, códigos de
  *        operación y handshake inicial de identificación (CC1).
+ *        Extendido para CC2: Planificador <-> Core (dispatch, syscalls, interrupciones).
  */
 
 /**
@@ -25,10 +26,39 @@ typedef enum {
  * @brief Códigos de operación del protocolo. Se serializan como uint32_t.
  */
 typedef enum {
-    HANDSHAKE = 1,   //!< Cliente -> Servidor: { uint32 t_modulo, string identificador }
-    HANDSHAKE_OK,    //!< Servidor -> Cliente: sin payload
-    PAQUETE_PRUEBA,  //!< Prueba de serialización CC1: { uint32 entero, string mensaje }
+    HANDSHAKE = 1,       //!< Cliente -> Servidor: { uint32 t_modulo, string identificador }
+    HANDSHAKE_OK,        //!< Servidor -> Cliente: sin payload
+    PAQUETE_PRUEBA,      //!< Prueba de serialización CC1: { uint32 entero, string mensaje }
+
+    // CC2: Planificador <-> Core
+    PCB_DISPATCH,        //!< Planif -> Core: { uint32 jid, t_contexto ctx, string path_script }
+    CTX_UPDATE,          //!< Core -> Planif: { uint32 jid, t_contexto ctx, uint8 motivo }
+    SYS_INIT_JOB,        //!< Core -> Planif: { string path_script }
+    SYS_EXIT,            //!< Core -> Planif: { uint32 jid, t_contexto ctx }
+    INT_QUANTUM,         //!< Planif -> Core: { uint32 jid }
 } t_cod_op;
+
+/**
+ * @enum t_motivo_interrupcion
+ * @brief Motivo por el cual el Core devuelve el contexto al Planificador.
+ */
+typedef enum {
+    MOTIVO_EXIT = 1,
+    MOTIVO_QUANTUM = 2,
+    MOTIVO_PAGE_FAULT = 3,  // CC3+
+} t_motivo_interrupcion;
+
+/**
+ * @struct t_contexto
+ * @brief Contexto de ejecución del Core (registros). Todos uint32_t.
+ *        Orden fijo para serialización determinista.
+ */
+typedef struct {
+    uint32_t PC;
+    uint32_t P0, P1, P2, P3, P4, P5;
+    uint32_t AX, BX, CX, DX;
+    uint32_t E1, E2, E3;
+} t_contexto;
 
 /**
  * @struct t_handshake
@@ -63,5 +93,39 @@ void handshake_destruir(t_handshake* handshake);
  * @return 0 si envió, -1 ante error.
  */
 int responder_handshake_ok(int fd);
+
+// ------------------------- Serialización t_contexto -------------------------
+
+/** Agrega un t_contexto al paquete (orden fijo: PC, P0-P5, AX-DX, E1-E3). */
+void paquete_agregar_contexto(t_paquete* paquete, t_contexto* ctx);
+
+/** Lee un t_contexto del buffer (caller debe haber allocado la struct). */
+void buffer_leer_contexto(t_buffer* buffer, t_contexto* ctx);
+
+// ------------------------- Helpers envío/recv CC2 -------------------------
+
+/** Envía PCB_DISPATCH: { jid, contexto, path_script }. Retorna 0 si OK. */
+int enviar_pcb_dispatch(int fd, uint32_t jid, t_contexto* ctx, char* path_script);
+
+/** Envía INT_QUANTUM: { jid }. Retorna 0 si OK. */
+int enviar_int_quantum(int fd, uint32_t jid);
+
+/** Envía respuesta OK genérica (paquete vacío con cod_op = 0xFFFF). Retorna 0 si OK. */
+int enviar_respuesta_ok(int fd);
+
+/** Recibe SYS_INIT_JOB: lee path_script. Retorna string malloc'eado o NULL. */
+char* recibir_sys_init_job(int fd);
+
+/** Recibe SYS_EXIT: lee { jid, contexto }. Retorna 0 si OK, -1 si error. */
+int recibir_sys_exit(int fd, uint32_t* jid, t_contexto* ctx);
+
+/** Recibe CTX_UPDATE: lee { jid, contexto, motivo }. Retorna 0 si OK, -1 si error. */
+int recibir_ctx_update(int fd, uint32_t* jid, t_contexto* ctx, uint8_t* motivo);
+
+/** Recibe PCB_DISPATCH: lee { jid, contexto, path_script }. Retorna 0 si OK, -1 si error. */
+int recibir_pcb_dispatch(int fd, uint32_t* jid, t_contexto* ctx, char** path_script);
+
+/** Recibe INT_QUANTUM: lee { jid }. Retorna 0 si OK, -1 si error. */
+int recibir_int_quantum(int fd, uint32_t* jid);
 
 #endif /* UTILS_PROTOCOLO_H_ */
