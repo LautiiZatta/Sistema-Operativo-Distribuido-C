@@ -1,6 +1,7 @@
 #include "colas.h"
 #include "estructuras.h"
 
+#include <commons/collections/list.h>
 #include <commons/collections/queue.h>
 #include <commons/log.h>
 #include <semaphore.h>
@@ -107,7 +108,7 @@ t_pcb* pcb_buscar_en_exec(uint32_t jid) {
     pthread_mutex_lock(&mutex_exec);
     t_pcb* encontrado = NULL;
     for (int i = 0; i < queue_size(cola_exec); i++) {
-        t_pcb* pcb = queue_get(cola_exec, i);
+        t_pcb* pcb = list_get(cola_exec->elements, i);
         if (pcb->jid == jid) {
             encontrado = pcb;
             break;
@@ -120,9 +121,9 @@ t_pcb* pcb_buscar_en_exec(uint32_t jid) {
 void pcb_remover_de_exec(uint32_t jid) {
     pthread_mutex_lock(&mutex_exec);
     for (int i = 0; i < queue_size(cola_exec); i++) {
-        t_pcb* pcb = queue_get(cola_exec, i);
+        t_pcb* pcb = list_get(cola_exec->elements, i);
         if (pcb->jid == jid) {
-            queue_remove(cola_exec, i);
+            list_remove(cola_exec->elements, i);
             break;
         }
     }
