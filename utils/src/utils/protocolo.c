@@ -134,7 +134,7 @@ int enviar_int_quantum(int fd, uint32_t jid) {
 }
 
 int enviar_respuesta_ok(int fd) {
-    t_paquete* paquete = paquete_crear(0xFFFF);  // Cod op genérico de respuesta OK
+    t_paquete* paquete = paquete_crear(RESPUESTA_OK);
     int r = paquete_enviar(paquete, fd);
     paquete_destruir(paquete);
     return r;
@@ -213,4 +213,57 @@ int recibir_int_quantum(int fd, uint32_t* jid) {
     *jid = buffer_leer_uint32(paquete->buffer);
     paquete_destruir(paquete);
     return 0;
+}
+
+// ------------------------- Helpers lado Core (CC2) -------------------------
+
+int enviar_obtener_instruccion(int fd, uint32_t jid, uint32_t pc, char* path_script) {
+    t_paquete* paquete = paquete_crear(OBTENER_INSTRUCCION);
+    paquete_agregar_uint32(paquete, jid);
+    paquete_agregar_uint32(paquete, pc);
+    paquete_agregar_string(paquete, path_script != NULL ? path_script : "");
+    int r = paquete_enviar(paquete, fd);
+    paquete_destruir(paquete);
+    return r;
+}
+
+char* recibir_instruccion(int fd) {
+    t_paquete* paquete = NULL;
+    if (paquete_recibir(fd, &paquete) != RECEPCION_OK) {
+        return NULL;
+    }
+    if (paquete->codigo_operacion != INSTRUCCION) {
+        paquete_destruir(paquete);
+        return NULL;
+    }
+    char* instruccion = buffer_leer_string(paquete->buffer);
+    paquete_destruir(paquete);
+    return instruccion;
+}
+
+int enviar_sys_init_job(int fd, char* path_script) {
+    t_paquete* paquete = paquete_crear(SYS_INIT_JOB);
+    paquete_agregar_string(paquete, path_script != NULL ? path_script : "");
+    int r = paquete_enviar(paquete, fd);
+    paquete_destruir(paquete);
+    return r;
+}
+
+int enviar_sys_exit(int fd, uint32_t jid, t_contexto* ctx) {
+    t_paquete* paquete = paquete_crear(SYS_EXIT);
+    paquete_agregar_uint32(paquete, jid);
+    paquete_agregar_contexto(paquete, ctx);
+    int r = paquete_enviar(paquete, fd);
+    paquete_destruir(paquete);
+    return r;
+}
+
+int enviar_ctx_update(int fd, uint32_t jid, t_contexto* ctx, t_motivo_interrupcion motivo) {
+    t_paquete* paquete = paquete_crear(CTX_UPDATE);
+    paquete_agregar_uint32(paquete, jid);
+    paquete_agregar_contexto(paquete, ctx);
+    paquete_agregar_uint8(paquete, (uint8_t) motivo);
+    int r = paquete_enviar(paquete, fd);
+    paquete_destruir(paquete);
+    return r;
 }

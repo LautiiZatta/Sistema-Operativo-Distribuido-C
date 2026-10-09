@@ -36,6 +36,12 @@ typedef enum {
     SYS_INIT_JOB,        //!< Core -> Planif: { string path_script }
     SYS_EXIT,            //!< Core -> Planif: { uint32 jid, t_contexto ctx }
     INT_QUANTUM,         //!< Planif -> Core: { uint32 jid }
+
+    // CC2: Core <-> Placa (Fetch)
+    OBTENER_INSTRUCCION, //!< Core -> Placa: { uint32 jid, uint32 pc, string path_script }
+    INSTRUCCION,         //!< Placa -> Core: { string instruccion } ("" si PC fuera de rango)
+
+    RESPUESTA_OK = 0xFFFF, //!< Respuesta OK genérica, sin payload (valor fijo por compatibilidad)
 } t_cod_op;
 
 /**
@@ -110,7 +116,7 @@ int enviar_pcb_dispatch(int fd, uint32_t jid, t_contexto* ctx, char* path_script
 /** Envía INT_QUANTUM: { jid }. Retorna 0 si OK. */
 int enviar_int_quantum(int fd, uint32_t jid);
 
-/** Envía respuesta OK genérica (paquete vacío con cod_op = 0xFFFF). Retorna 0 si OK. */
+/** Envía respuesta OK genérica (paquete vacío con cod_op = RESPUESTA_OK). Retorna 0 si OK. */
 int enviar_respuesta_ok(int fd);
 
 /** Recibe SYS_INIT_JOB: lee path_script. Retorna string malloc'eado o NULL. */
@@ -127,5 +133,26 @@ int recibir_pcb_dispatch(int fd, uint32_t* jid, t_contexto* ctx, char** path_scr
 
 /** Recibe INT_QUANTUM: lee { jid }. Retorna 0 si OK, -1 si error. */
 int recibir_int_quantum(int fd, uint32_t* jid);
+
+// ------------------------- Helpers lado Core (CC2) -------------------------
+
+/** Envía OBTENER_INSTRUCCION: { jid, pc, path_script }. Retorna 0 si OK. */
+int enviar_obtener_instruccion(int fd, uint32_t jid, uint32_t pc, char* path_script);
+
+/**
+ * @brief Recibe INSTRUCCION: { string instruccion }.
+ * @return String malloc'eado ("" si el PC estaba fuera de rango), o NULL ante
+ *         error/desconexión/opcode inesperado. El caller hace free.
+ */
+char* recibir_instruccion(int fd);
+
+/** Envía SYS_INIT_JOB: { path_script }. Retorna 0 si OK. */
+int enviar_sys_init_job(int fd, char* path_script);
+
+/** Envía SYS_EXIT: { jid, contexto }. Retorna 0 si OK. */
+int enviar_sys_exit(int fd, uint32_t jid, t_contexto* ctx);
+
+/** Envía CTX_UPDATE: { jid, contexto, uint8 motivo }. Retorna 0 si OK. */
+int enviar_ctx_update(int fd, uint32_t jid, t_contexto* ctx, t_motivo_interrupcion motivo);
 
 #endif /* UTILS_PROTOCOLO_H_ */
