@@ -51,6 +51,7 @@ typedef struct {
     // Para RR: hilo timer activo
     pthread_t timer_thread;
     bool timer_activo;
+    bool timer_cancelado;
 } t_pcb;
 
 /**
@@ -120,5 +121,8 @@ void contexto_copiar(t_contexto* dst, t_contexto* src);
 
 /** Mueve un PCB a una cola y actualiza su estado + timestamp correspondiente. */
 void pcb_mover_estado(t_pcb* pcb, t_estado nuevo_estado);
+
+/** Diferencia en milisegundos entre dos timespec (CLOCK_MONOTONIC). */
+uint64_t diff_ms(struct timespec inicio, struct timespec fin);
 
 #endif /* PLANIFICADOR_ESTRUCTURAS_H_ */

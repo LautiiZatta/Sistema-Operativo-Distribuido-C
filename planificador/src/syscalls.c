@@ -10,14 +10,10 @@
 #include <time.h>
 #include <stdlib.h>
 #include <string.h>
+#include <semaphore.h>
+#include <stdbool.h>
 
 extern t_log* logger;
-
-// Diferencia en milisegundos entre dos timespec
-static uint64_t diff_ms(struct timespec inicio, struct timespec fin) {
-    return (uint64_t)(fin.tv_sec - inicio.tv_sec) * 1000 +
-           (fin.tv_nsec - inicio.tv_nsec) / 1000000;
-}
 
 void handle_sys_init_job(int fd_core, char* path_script) {
     uint32_t jid = proximo_jid();
@@ -54,9 +50,10 @@ void handle_sys_exit(int fd_core, uint32_t jid, t_contexto* ctx) {
 
     // Cancelar timer RR si existe
     if (pcb->timer_activo) {
-        pthread_cancel(pcb->timer_thread);
+        pcb->timer_cancelado = true;
         pthread_join(pcb->timer_thread, NULL);
         pcb->timer_activo = false;
+        pcb->timer_cancelado = false;
     }
 
     // Mover a EXIT
@@ -117,9 +114,10 @@ void handle_ctx_update(int fd_core, uint32_t jid, t_contexto* ctx, uint8_t motiv
                  jid, pcb->tiempo_total_exec_ms);
 
         if (pcb->timer_activo) {
-            pthread_cancel(pcb->timer_thread);
+            pcb->timer_cancelado = true;
             pthread_join(pcb->timer_thread, NULL);
             pcb->timer_activo = false;
+            pcb->timer_cancelado = false;
         }
 
         pcb_remover_de_exec(jid);

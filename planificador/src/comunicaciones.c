@@ -7,9 +7,12 @@
 #include "utils/sockets.h"
 
 #include <commons/log.h>
+#include <commons/collections/queue.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <stdint.h>
+#include <semaphore.h>
+#include <stdbool.h>
 
 #define REINTENTOS_CONEXION 5
 #define ESPERA_REINTENTO_MS 1000
@@ -126,13 +129,10 @@ static void* atender_core(void* ptr) {
 
     // Si había un job ejecutándose en este Core, volver a READY
     // (En CC2 no hay page locking, solo mover a READY)
-    pthread_mutex_lock(&mutex_exec);
-    for (int i = 0; i < queue_size(cola_exec); i++) {
-        t_pcb* pcb = queue_get(cola_exec, i);
-        // No podemos saber qué Core ejecutaba qué sin más info
-        // En implementación real se guardaría fd_core en PCB
-    }
-    pthread_mutex_unlock(&mutex_exec);
+    log_warning(logger, "Core desconectado en FD %d", fd_core);
+    // Nota: Para manejar correctamente la reconexión del job, se necesitaría
+    // guardar fd_core en el PCB. En CC2 se asume que no hay desconexiones
+    // durante ejecución activa o se maneja en checkpoints posteriores.
 
     cerrar_conexion(fd_core);
     return NULL;

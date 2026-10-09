@@ -26,6 +26,7 @@ t_pcb* pcb_crear(uint32_t jid, char* path_script) {
 
     pcb->timer_thread = 0;
     pcb->timer_activo = false;
+    pcb->timer_cancelado = false;
 
     return pcb;
 }
@@ -73,8 +74,8 @@ void pcb_mover_estado(t_pcb* pcb, t_estado nuevo_estado) {
     }
 }
 
-// Helper para diff_ms (duplicado para evitar dependencia circular, idealmente en utilitario)
-static uint64_t diff_ms(struct timespec inicio, struct timespec fin) {
+// Helper centralizado
+uint64_t diff_ms(struct timespec inicio, struct timespec fin) {
     return (uint64_t)(fin.tv_sec - inicio.tv_sec) * 1000 +
            (fin.tv_nsec - inicio.tv_nsec) / 1000000;
 }

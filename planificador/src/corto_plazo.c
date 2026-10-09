@@ -10,15 +10,11 @@
 #include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
+#include <semaphore.h>
+#include <stdbool.h>
 
 extern t_log* logger;
 extern t_planif_config* config;
-
-// Diferencia en milisegundos entre dos timespec
-static uint64_t diff_ms(struct timespec inicio, struct timespec fin) {
-    return (uint64_t)(fin.tv_sec - inicio.tv_sec) * 1000 +
-           (fin.tv_nsec - inicio.tv_nsec) / 1000000;
-}
 
 void dispatcher(int fd_core_libre) {
     // Esperar un job en READY
@@ -73,7 +69,7 @@ void* timer_quantum(void* arg) {
     pthread_mutex_lock(&mutex_exec);
     t_pcb* pcb = pcb_buscar_en_exec(a->jid);
 
-    if (pcb != NULL && pcb->estado == EXEC && pcb->timer_activo) {
+    if (pcb != NULL && pcb->estado == EXEC && pcb->timer_activo && !pcb->timer_cancelado) {
         log_info(logger, "## (%u) - Desalojado por fin de quantum", pcb->jid);
 
         // Enviar INT_QUANTUM al Core
@@ -90,9 +86,10 @@ void cancelar_timer_job(uint32_t jid) {
     pthread_mutex_lock(&mutex_exec);
     t_pcb* pcb = pcb_buscar_en_exec(jid);
     if (pcb != NULL && pcb->timer_activo) {
-        pthread_cancel(pcb->timer_thread);
+        pcb->timer_cancelado = true;
         pthread_join(pcb->timer_thread, NULL);
         pcb->timer_activo = false;
+        pcb->timer_cancelado = false;
     }
     pthread_mutex_unlock(&mutex_exec);
 }
