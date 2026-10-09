@@ -1,10 +1,15 @@
 #ifndef CORE_COMUNICACIONES_H_
 #define CORE_COMUNICACIONES_H_
 
+#include <stdint.h>
+
 /**
  * @file comunicaciones.h
  * @brief El Core es cliente: se conecta al Planificador y a la Placa.
- *        En CC1 sólo hace el handshake y una prueba de serialización.
+ *
+ * CC2 (D-CC2-1): un hilo receptor es el ÚNICO lector de fd_planificador y
+ * demultiplexa por opcode. El hilo de ciclo es el único que escribe en
+ * fd_planificador y el único que usa fd_placa (Fetch).
  */
 
 extern int fd_planificador;
@@ -16,12 +21,21 @@ void conectar_a_planificador(void);
 /** Conecta a la Placa, hace el handshake como MODULO_CORE. Aborta si falla. */
 void conectar_a_placa(void);
 
-/** Envía un PAQUETE_PRUEBA por `fd` y espera el eco (prueba de serialización CC1). */
-void enviar_paquete_prueba(int fd, char* nombre_destino);
+/**
+ * @brief Hilo receptor del Planificador (pasar a pthread_create).
+ *        PCB_DISPATCH -> slot + sem_dispatch; INT_QUANTUM -> flag de interrupción;
+ *        RESPUESTA_OK -> sem_respuesta_syscall; desconexión/error -> core_detener().
+ */
+void* hilo_receptor_planificador(void* arg);
 
-/** Bucle: escucha al Planificador hasta que cierre la conexión. En CC1 no llega
- *  ningún JID todavía, así que sólo mantiene viva la conexión. */
-void escuchar_planificador(void);
+/** Desbloquea el recv() del receptor (shutdown del socket) para poder joinearlo. */
+void detener_receptor(void);
+
+/**
+ * @brief Fetch: pide a la Placa la instrucción `pc` del Job y espera la respuesta.
+ * @return String malloc'eado ("" si el PC está fuera de rango), o NULL ante error.
+ */
+char* pedir_instruccion(uint32_t jid, uint32_t pc, char* path_script);
 
 void cerrar_conexiones(void);
 

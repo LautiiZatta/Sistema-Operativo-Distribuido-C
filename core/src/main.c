@@ -1,8 +1,11 @@
 #include <stdlib.h>
 #include <stdio.h>
+#include <pthread.h>
 
 #include "inicializar.h"
 #include "comunicaciones.h"
+#include "estado_core.h"
+#include "ciclo_instruccion.h"
 
 int main(int argc, char* argv[]) {
     if (argc != 3) {
@@ -16,15 +19,26 @@ int main(int argc, char* argv[]) {
     conectar_a_planificador();
     conectar_a_placa();
 
-    // Prueba de serialización pedida por CC1: un paquete con varios campos.
-    enviar_paquete_prueba(fd_planificador, "Planificador");
-    enviar_paquete_prueba(fd_placa, "Placa");
+    estado_core_inicializar();
 
-    // CC1 termina acá. Mantenemos viva la conexión con el Planificador:
-    // desde CC2, por acá va a llegar el JID + contexto para arrancar el ciclo.
-    escuchar_planificador();
+    // Hilo receptor: único lector del socket del Planificador (D-CC2-1).
+    pthread_t receptor;
+    if (pthread_create(&receptor, NULL, hilo_receptor_planificador, NULL) != 0) {
+        log_error(logger, "No se pudo crear el hilo receptor del Planificador");
+        cerrar_conexiones();
+        estado_core_destruir();
+        finalizar();
+        return EXIT_FAILURE;
+    }
+
+    // El ciclo de instrucción corre en el hilo principal hasta que el Core se detiene.
+    ciclo_instruccion_ejecutar();
+
+    detener_receptor();
+    pthread_join(receptor, NULL);
 
     cerrar_conexiones();
+    estado_core_destruir();
     finalizar();
     return EXIT_SUCCESS;
 }

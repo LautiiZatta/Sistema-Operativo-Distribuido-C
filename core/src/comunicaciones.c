@@ -1,5 +1,6 @@
 #include "comunicaciones.h"
 #include "inicializar.h"
+#include "estado_core.h"
 
 #include <utils/sockets.h>
 #include <utils/serializacion.h>
@@ -7,7 +8,7 @@
 
 #include <stdlib.h>
 #include <stdbool.h>
-#include <stdint.h>
+#include <sys/socket.h>
 
 // Reintento de conexión acotado: tolera que el Planificador/Placa todavía no
 // estén levantados, sin colgarse para siempre (design.md D10 / DA2).
@@ -42,40 +43,79 @@ void conectar_a_placa(void) {
     fd_placa = conectar_a(config->ip_placa, config->puerto_placa, "Placa");
 }
 
-void enviar_paquete_prueba(int fd, char* nombre_destino) {
-    t_paquete* paquete = paquete_crear(PAQUETE_PRUEBA);
-    paquete_agregar_uint32(paquete, 404);
-    paquete_agregar_string(paquete, "core vivo - prueba de serializacion CC1");
-    int enviado = paquete_enviar(paquete, fd);
-    paquete_destruir(paquete);
+// ------------------------- Hilo receptor (demux) -------------------------
 
-    if (enviado != 0) {
-        log_error(logger, "No se pudo enviar el paquete de prueba a %s", nombre_destino);
+static void recibir_dispatch(t_paquete* paquete) {
+    uint32_t jid = buffer_leer_uint32(paquete->buffer);
+    t_contexto contexto;
+    buffer_leer_contexto(paquete->buffer, &contexto);
+    char* path_script = buffer_leer_string(paquete->buffer);
+
+    pthread_mutex_lock(&mutex_job);
+    bool ocupado = job_actual.en_ejecucion;
+    if (!ocupado) {
+        free(job_actual.path_script);  // por si el ciclo no llegó a tomarlo
+        job_actual.jid = jid;
+        job_actual.contexto = contexto;
+        job_actual.path_script = path_script;
+        job_actual.en_ejecucion = true;
+        // Dispatch nuevo: cualquier interrupción anotada es de un Job viejo.
+        pthread_mutex_lock(&mutex_interrupcion);
+        hay_interrupcion = false;
+        pthread_mutex_unlock(&mutex_interrupcion);
+    }
+    pthread_mutex_unlock(&mutex_job);
+
+    if (ocupado) {
+        log_warning(logger, "PCB_DISPATCH del JID %u con el Core ocupado. Se descarta.", jid);
+        free(path_script);
         return;
     }
-
-    t_paquete* respuesta = NULL;
-    t_resultado_recepcion resultado = paquete_recibir(fd, &respuesta);
-    if (resultado == RECEPCION_OK && respuesta->codigo_operacion == PAQUETE_PRUEBA) {
-        uint32_t entero = buffer_leer_uint32(respuesta->buffer);
-        char* mensaje = buffer_leer_string(respuesta->buffer);
-        log_info(logger, "## Paquete de prueba con %s OK - eco: entero %u - mensaje \"%s\"",
-                 nombre_destino, entero, mensaje);
-        free(mensaje);
-    } else {
-        log_error(logger, "No llegó el eco del paquete de prueba de %s", nombre_destino);
-    }
-    paquete_destruir(respuesta);
+    log_debug(logger, "PCB_DISPATCH recibido: JID %u - PC %u - Script %s", jid, contexto.PC, path_script);
+    sem_post(&sem_dispatch);
 }
 
-void escuchar_planificador(void) {
+static void recibir_interrupcion(t_paquete* paquete) {
+    uint32_t jid = buffer_leer_uint32(paquete->buffer);
+    log_info(logger, "## Interrupción recibida");
+
+    pthread_mutex_lock(&mutex_job);
+    bool es_del_job_actual = job_actual.en_ejecucion && job_actual.jid == jid;
+    if (es_del_job_actual) {
+        pthread_mutex_lock(&mutex_interrupcion);
+        hay_interrupcion = true;
+        jid_interrupcion = jid;
+        pthread_mutex_unlock(&mutex_interrupcion);
+    }
+    pthread_mutex_unlock(&mutex_job);
+
+    if (!es_del_job_actual) {
+        log_debug(logger, "INT_QUANTUM para el JID %u, que no está en ejecución. Se descarta.", jid);
+    }
+}
+
+void* hilo_receptor_planificador(void* arg) {
+    (void) arg;
     bool activa = true;
     while (activa) {
         t_paquete* paquete = NULL;
         switch (paquete_recibir(fd_planificador, &paquete)) {
         case RECEPCION_OK:
-            log_debug(logger, "Paquete del Planificador (cod_op %u). CC1: se ignora.",
-                      paquete->codigo_operacion);
+            switch (paquete->codigo_operacion) {
+            case PCB_DISPATCH:
+                recibir_dispatch(paquete);
+                break;
+            case INT_QUANTUM:
+                recibir_interrupcion(paquete);
+                break;
+            case RESPUESTA_OK:
+                sem_post(&sem_respuesta_syscall);
+                break;
+            default:
+                log_warning(logger, "Código de operación inesperado del Planificador: %u",
+                            paquete->codigo_operacion);
+                break;
+            }
             paquete_destruir(paquete);
             break;
         case RECEPCION_DESCONEXION:
@@ -88,6 +128,28 @@ void escuchar_planificador(void) {
             break;
         }
     }
+    core_detener();
+    return NULL;
+}
+
+void detener_receptor(void) {
+    if (fd_planificador >= 0) {
+        shutdown(fd_planificador, SHUT_RDWR);
+    }
+}
+
+// ------------------------- Fetch a la Placa -------------------------
+
+char* pedir_instruccion(uint32_t jid, uint32_t pc, char* path_script) {
+    if (enviar_obtener_instruccion(fd_placa, jid, pc, path_script) != 0) {
+        log_error(logger, "No se pudo pedir la instrucción %u del JID %u a la Placa", pc, jid);
+        return NULL;
+    }
+    char* instruccion = recibir_instruccion(fd_placa);
+    if (instruccion == NULL) {
+        log_error(logger, "No llegó la instrucción %u del JID %u desde la Placa", pc, jid);
+    }
+    return instruccion;
 }
 
 void cerrar_conexiones(void) {
