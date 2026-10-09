@@ -5,10 +5,10 @@
 
 /**
  * @file config.h
- * @brief Parseo y validación del archivo de configuración del Planificador.
+ * @brief Parseo, validación e inicialización completa del archivo de configuración.
  */
 
-void config_leer(char* ruta_config);
-void config_validar(void);
+void config_inicializar(char* ruta_config, char* path_job_inicial);
+void config_finalizar(void);
 
 #endif /* PLANIFICADOR_CONFIG_H_ */

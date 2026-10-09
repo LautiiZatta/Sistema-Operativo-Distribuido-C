@@ -3,7 +3,7 @@
 #include <pthread.h>
 #include <semaphore.h>
 
-#include "inicializar.h"
+#include "config.h"
 #include "colas.h"
 #include "estructuras.h"
 #include "largo_plazo.h"
@@ -15,8 +15,8 @@ int main(int argc, char* argv[]) {
         return EXIT_FAILURE;
     }
 
-    // 1. Inicializar logger, config, colas, sincronización
-    inicializar(argv[1], argv[2]);
+    // 1. Inicializar logger, config completo
+    config_inicializar(argv[1], argv[2]);
     colas_inicializar();
 
     // 2. Conectar a Placa y Storage (handshakes + logs obligatorios)
@@ -40,7 +40,7 @@ int main(int argc, char* argv[]) {
     iniciar_servidor_cores();  // Nunca retorna
 
     // Limpieza (nunca se llega acá en ejecución normal)
-    finalizar();
+    config_finalizar();
     colas_finalizar();
     return EXIT_SUCCESS;
 }

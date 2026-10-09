@@ -1,6 +1,4 @@
 #include "config.h"
-#include "estructuras.h"
-#include "inicializar.h"
 
 #include <commons/config.h>
 #include <commons/string.h>
@@ -8,6 +6,9 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+
+t_log* logger = NULL;
+t_planif_config* config = NULL;
 
 static t_config* config_commons = NULL;
 
@@ -27,17 +28,22 @@ static int leer_clave_int_obligatoria(char* clave) {
     return config_get_int_value(config_commons, clave);
 }
 
-void config_leer(char* ruta_config) {
+void config_inicializar(char* ruta_config, char* path_job_inicial) {
     config_commons = config_create(ruta_config);
     if (config_commons == NULL) {
         fprintf(stderr, "No se pudo abrir el archivo de configuración: %s\n", ruta_config);
         exit(EXIT_FAILURE);
     }
 
-    // Config ya fue parcialmente inicializada en inicializar.c
-    // Completamos con los campos de CP2
-    config->algoritmo = leer_clave_obligatoria("ALGORITMO_PLANIFICACION");
-    config->rr_quantum = leer_clave_int_obligatoria("RR_QUANTUM");
+    config = malloc(sizeof(t_planif_config));
+    config->puerto_escucha   = leer_clave_obligatoria("PUERTO_ESCUCHA");
+    config->ip_placa         = leer_clave_obligatoria("IP_PLACA");
+    config->puerto_placa     = leer_clave_obligatoria("PUERTO_PLACA");
+    config->ip_storage       = leer_clave_obligatoria("IP_STORAGE");
+    config->puerto_storage   = leer_clave_obligatoria("PUERTO_STORAGE");
+    config->log_level        = leer_clave_obligatoria("LOG_LEVEL");
+    config->algoritmo        = leer_clave_obligatoria("ALGORITMO_PLANIFICACION");
+    config->rr_quantum       = leer_clave_int_obligatoria("RR_QUANTUM");
 
     // Validar algoritmo
     if (strcmp(config->algoritmo, "FIFO") != 0 && strcmp(config->algoritmo, "RR") != 0) {
@@ -50,10 +56,38 @@ void config_leer(char* ruta_config) {
         exit(EXIT_FAILURE);
     }
 
+    t_log_level nivel = log_level_from_string(config->log_level);
+    if (((int) nivel) == -1) {
+        fprintf(stderr, "LOG_LEVEL inválido: %s\n", config->log_level);
+        exit(EXIT_FAILURE);
+    }
+
+    logger = log_create("planificador.log", "PLANIFICADOR", true, nivel);
+    if (logger == NULL) {
+        fprintf(stderr, "No se pudo crear el logger (¿el directorio de destino existe?)\n");
+        exit(EXIT_FAILURE);
+    }
+
+    log_info(logger, "Planificador inicializado (LOG_LEVEL=%s)", config->log_level);
+    log_info(logger, "Job inicial: %s", path_job_inicial);
     log_info(logger, "Configuración cargada: Algoritmo=%s, RR_QUANTUM=%d", config->algoritmo, config->rr_quantum);
 }
 
-void config_validar(void) {
-    // Validaciones adicionales si se requieren
-    (void)config; // evitar warning unused
+void config_finalizar(void) {
+    if (logger != NULL) {
+        log_destroy(logger);
+    }
+    if (config != NULL) {
+        free(config->puerto_escucha);
+        free(config->ip_placa);
+        free(config->puerto_placa);
+        free(config->ip_storage);
+        free(config->puerto_storage);
+        free(config->log_level);
+        free(config->algoritmo);
+        free(config);
+    }
+    if (config_commons != NULL) {
+        config_destroy(config_commons);
+    }
 }

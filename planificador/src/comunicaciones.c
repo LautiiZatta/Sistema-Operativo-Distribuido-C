@@ -1,5 +1,4 @@
 #include "comunicaciones.h"
-#include "inicializar.h"
 #include "colas.h"
 #include "syscalls.h"
 #include "corto_plazo.h"

@@ -6,6 +6,7 @@
 #include <utils/protocolo.h>
 #include <time.h>
 #include <pthread.h>
+#include <semaphore.h>
 
 /**
  * @file estructuras.h
