@@ -120,14 +120,6 @@ t_pcb* core_tomar_job(t_core_conectado* core, uint32_t jid) {
     return job;
 }
 
-t_pcb* core_quitar_job(t_core_conectado* core) {
-    pthread_mutex_lock(&mutex_cores);
-    t_pcb* job = core->job;
-    core->job = NULL;  // un timer viejo ya no lo encuentra vigente
-    pthread_mutex_unlock(&mutex_cores);
-    return job;
-}
-
 bool core_contar_syscall(t_core_conectado* core, uint32_t* jid) {
     pthread_mutex_lock(&mutex_cores);
     bool tiene_job = core->job != NULL;

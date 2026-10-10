@@ -22,9 +22,13 @@ void crear_job(char* path_script);
 void* hilo_largo_plazo(void* arg);
 
 /**
- * @brief EXEC -> EXIT: logs obligatorios, FINALIZAR_JOB a la Placa, libera el PCB
+ * @brief -> EXIT: logs obligatorios, FINALIZAR_JOB a la Placa, libera el PCB
  *        y el lugar en el grado. El caller tiene que ser el dueño del PCB.
  */
 void finalizar_job(t_pcb* pcb, char* motivo);
+
+/** Motivos de fin de Job que se loguean en "finalizó su ejecución con motivo de ...". */
+#define MOTIVO_FIN_EXIT "EXIT"
+#define MOTIVO_FIN_ERROR_CREACION "ERROR_CREACION"
 
 #endif /* PLANIFICADOR_LARGO_PLAZO_H_ */

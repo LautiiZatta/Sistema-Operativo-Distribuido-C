@@ -6,6 +6,8 @@
 #include <semaphore.h>
 #include <time.h>
 
+static void terminar_job(t_pcb* pcb, char* motivo, bool registrado_en_placa);
+
 /** Lugares libres en la Placa: arranca en GRADO_MULTIPROGRAMACION. */
 static sem_t sem_grado_multiprogramacion;
 
@@ -38,7 +40,7 @@ void* hilo_largo_plazo(void* arg) {
         // La Placa asocia el archivo al JID antes de que algún Core lo pida. Sin eso
         // ningún Core podría buscar sus instrucciones: el Job no se admite.
         if (!placa_crear_job(pcb->jid, pcb->path_script)) {
-            finalizar_job(pcb, "ERROR_CREACION");  // libera el lugar de multiprogramación
+            terminar_job(pcb, MOTIVO_FIN_ERROR_CREACION, false);  // la Placa no lo tiene
             continue;
         }
 
@@ -50,10 +52,16 @@ void* hilo_largo_plazo(void* arg) {
 }
 
 void finalizar_job(t_pcb* pcb, char* motivo) {
+    terminar_job(pcb, motivo, true);
+}
+
+static void terminar_job(t_pcb* pcb, char* motivo, bool registrado_en_placa) {
     t_estado anterior = pcb_mover_estado(pcb, EXIT);
     log_cambio_estado(pcb->jid, anterior, EXIT);
 
-    placa_finalizar_job(pcb->jid);
+    if (registrado_en_placa) {
+        placa_finalizar_job(pcb->jid);
+    }
 
     struct timespec ahora;
     clock_gettime(CLOCK_MONOTONIC, &ahora);
