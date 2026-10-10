@@ -3,33 +3,32 @@
 
 #include "estructuras.h"
 
+#include <semaphore.h>
+
 /**
  * @file colas.h
- * @brief Colas sincronizadas del Planificador (thread-safe con mutex + semáforos).
+ * @brief Colas NEW y READY (mutex propio cada una) + generador de JID.
+ *        EXEC no es una cola: el Job en ejecución vive en su t_core_conectado.
+ *        EXIT tampoco: al finalizar, el PCB se libera (largo_plazo.c).
  */
+
+extern sem_t sem_new;    //!< Un token por Job en NEW (exactamente un post por push).
+extern sem_t sem_ready;  //!< Un token por Job en READY (exactamente un post por push).
 
 void colas_inicializar(void);
 void colas_finalizar(void);
 
-// --- Cola NEW ---
+/** Encola en NEW y hace exactamente un sem_post(sem_new). */
 void pcb_push_new(t_pcb* pcb);
-t_pcb* pcb_pop_new(void);           // Requiere sem_wait(&sem_new) antes
+/** Desencola de NEW (FIFO). Requiere haber consumido un token de sem_new. */
+t_pcb* pcb_pop_new(void);
 
-// --- Cola READY ---
+/** Encola en READY y hace exactamente un sem_post(sem_ready). */
 void pcb_push_ready(t_pcb* pcb);
-t_pcb* pcb_pop_ready(void);         // Requiere sem_wait(&sem_ready) antes
+/** Desencola de READY (FIFO). Requiere haber consumido un token de sem_ready. */
+t_pcb* pcb_pop_ready(void);
 
-// --- Cola EXEC ---
-void pcb_push_exec(t_pcb* pcb);
-t_pcb* pcb_pop_exec(void);
-t_pcb* pcb_buscar_en_exec(uint32_t jid);
-void pcb_remover_de_exec(uint32_t jid);
-
-// --- Cola EXIT ---
-void pcb_push_exit(t_pcb* pcb);
-t_pcb* pcb_pop_exit(void);
-
-// --- JID Global ---
+/** JID siguiente: 0 para el Job inicial, 1, 2, ... para los INIT_JOB. */
 uint32_t proximo_jid(void);
 
 #endif /* PLANIFICADOR_COLAS_H_ */

@@ -1,95 +1,94 @@
 #include "corto_plazo.h"
 #include "colas.h"
+#include "cores.h"
 #include "estructuras.h"
-#include "utils/protocolo.h"
+
+#include <utils/protocolo.h>
 
 #include <commons/log.h>
-#include <commons/string.h>
 #include <pthread.h>
-#include <time.h>
-#include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
-#include <semaphore.h>
-#include <stdbool.h>
+#include <time.h>
 
-extern t_log* logger;
-extern t_planif_config* config;
+/**
+ * @struct t_timer_args
+ * @brief Argumentos del timer RR. Lo libera el propio hilo (es detached).
+ */
+typedef struct {
+    t_core_conectado* core;  //!< Puede estar liberado: sólo se usa tras validarlo.
+    uint32_t jid;
+    uint32_t nro_despacho;
+} t_timer_args;
 
-void dispatcher(int fd_core_libre) {
-    // Esperar un job en READY
-    sem_wait(&sem_ready);
-
-    t_pcb* pcb = pcb_pop_ready();
-    if (pcb == NULL) {
-        return;
-    }
-
-    // Mover a EXEC
-    pcb->estado = EXEC;
-    clock_gettime(CLOCK_MONOTONIC, &pcb->ts_exec_ingreso);
-
-    log_info(logger, "## (%u) Pasa del estado READY al estado EXEC", pcb->jid);
-
-    pcb_push_exec(pcb);
-
-    // Enviar PCB_DISPATCH al Core
-    int r = enviar_pcb_dispatch(fd_core_libre, pcb->jid, &pcb->contexto, pcb->path_script);
-    if (r != 0) {
-        log_error(logger, "Error enviando PCB_DISPATCH a Core para JID %u", pcb->jid);
-        // Si falló el envío, el job vuelve a READY
-        pcb_remover_de_exec(pcb->jid);
-        pcb->estado = READY;
-        clock_gettime(CLOCK_MONOTONIC, &pcb->ts_ready_ingreso);
-        pcb_push_ready(pcb);
-        return;
-    }
-
-    // Si es RR, crear hilo timer
-    if (strcmp(config->algoritmo, "RR") == 0) {
-        t_timer_args* args = malloc(sizeof(t_timer_args));
-        args->jid = pcb->jid;
-        args->fd_core = fd_core_libre;
-        args->quantum_ms = config->rr_quantum;
-
-        if (pthread_create(&pcb->timer_thread, NULL, timer_quantum, args) != 0) {
-            log_error(logger, "No se pudo crear hilo timer para JID %u", pcb->jid);
-            free(args);
-        } else {
-            pcb->timer_activo = true;
-        }
-    }
+static void dormir_ms(int ms) {
+    struct timespec espera = { .tv_sec = ms / 1000, .tv_nsec = (long) (ms % 1000) * 1000000L };
+    nanosleep(&espera, NULL);
 }
 
-void* timer_quantum(void* arg) {
+/**
+ * Timer RR (detached, uno por despacho). Duerme el quantum y manda INT_QUANTUM
+ * sólo si ese Core sigue ejecutando el MISMO despacho; si el Job ya salió (EXIT,
+ * desalojo o desconexión) es un timer viejo y no hace nada. Nadie lo joinea.
+ */
+static void* timer_quantum(void* arg) {
     t_timer_args* a = arg;
-    usleep(a->quantum_ms * 1000);
+    dormir_ms(config->rr_quantum);
 
-    // Verificar si el PCB sigue en EXEC (no hizo EXIT ni fue desalojado por otra causa)
-    pthread_mutex_lock(&mutex_exec);
-    t_pcb* pcb = pcb_buscar_en_exec(a->jid);
-
-    if (pcb != NULL && pcb->estado == EXEC && pcb->timer_activo && !pcb->timer_cancelado) {
-        log_info(logger, "## (%u) - Desalojado por fin de quantum", pcb->jid);
-
-        // Enviar INT_QUANTUM al Core
-        enviar_int_quantum(a->fd_core, a->jid);
-        // El Core responderá con CTX_UPDATE (motivo QUANTUM) que se maneja en syscalls.c
+    if (core_tomar_envio_si_vigente(a->core, a->nro_despacho)) {
+        enviar_int_quantum(a->core->fd, a->jid);
+        pthread_mutex_unlock(&a->core->mutex_envio);
     }
-
-    pthread_mutex_unlock(&mutex_exec);
     free(a);
     return NULL;
 }
 
-void cancelar_timer_job(uint32_t jid) {
-    pthread_mutex_lock(&mutex_exec);
-    t_pcb* pcb = pcb_buscar_en_exec(jid);
-    if (pcb != NULL && pcb->timer_activo) {
-        pcb->timer_cancelado = true;
-        pthread_join(pcb->timer_thread, NULL);
-        pcb->timer_activo = false;
-        pcb->timer_cancelado = false;
+static void lanzar_timer(t_core_conectado* core, uint32_t jid, uint32_t nro_despacho) {
+    t_timer_args* args = malloc(sizeof(t_timer_args));
+    args->core = core;
+    args->jid = jid;
+    args->nro_despacho = nro_despacho;
+
+    pthread_t hilo;
+    if (pthread_create(&hilo, NULL, timer_quantum, args) != 0) {
+        log_error(logger, "No se pudo crear el timer de quantum del JID %u", jid);
+        free(args);
+        return;
     }
-    pthread_mutex_unlock(&mutex_exec);
+    pthread_detach(hilo);
+}
+
+/** Un despacho: Core libre + Job de READY -> EXEC -> PCB_DISPATCH (+ timer si RR). */
+static void despachar(void) {
+    t_despacho despacho;
+    t_core_conectado* core = core_asignar_job(pcb_pop_ready, &despacho);
+    if (core == NULL) {
+        log_error(logger, "Había un token en READY pero la cola estaba vacía");
+        return;
+    }
+
+    // Con core->mutex_envio tomado: el log sale antes de que el Core pueda
+    // responder, así el orden READY -> EXEC -> ... del log es siempre el real.
+    log_cambio_estado(despacho.jid, READY, EXEC);
+    int r = enviar_pcb_dispatch(core->fd, despacho.jid, &despacho.contexto, despacho.path_script);
+    pthread_mutex_unlock(&core->mutex_envio);
+    free(despacho.path_script);
+
+    if (r != 0) {
+        // El hilo de ese Core detecta la desconexión y devuelve el Job a READY.
+        log_error(logger, "No se pudo enviar el PCB_DISPATCH del JID %u", despacho.jid);
+        return;
+    }
+    if (strcmp(config->algoritmo, "RR") == 0) {
+        lanzar_timer(core, despacho.jid, despacho.nro_despacho);
+    }
+}
+
+void* hilo_corto_plazo(void* arg) {
+    (void) arg;
+    while (true) {
+        sem_wait(&sem_ready);
+        despachar();
+    }
+    return NULL;
 }

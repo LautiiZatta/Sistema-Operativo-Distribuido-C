@@ -44,15 +44,21 @@ void config_inicializar(char* ruta_config, char* path_job_inicial) {
     config->log_level        = leer_clave_obligatoria("LOG_LEVEL");
     config->algoritmo        = leer_clave_obligatoria("ALGORITMO_PLANIFICACION");
     config->rr_quantum       = leer_clave_int_obligatoria("RR_QUANTUM");
+    config->grado_multiprogramacion = leer_clave_int_obligatoria("GRADO_MULTIPROGRAMACION");
 
-    // Validar algoritmo
+    // Validar algoritmo (HRRN queda fuera de CC2)
     if (strcmp(config->algoritmo, "FIFO") != 0 && strcmp(config->algoritmo, "RR") != 0) {
-        fprintf(stderr, "ALGORITMO_PLANIFICACION inválido: %s (debe ser FIFO o RR)\n", config->algoritmo);
+        fprintf(stderr, "ALGORITMO_PLANIFICACION inválido o no implementado: %s (debe ser FIFO o RR)\n", config->algoritmo);
         exit(EXIT_FAILURE);
     }
 
     if (strcmp(config->algoritmo, "RR") == 0 && config->rr_quantum <= 0) {
         fprintf(stderr, "RR_QUANTUM debe ser > 0 para algoritmo RR\n");
+        exit(EXIT_FAILURE);
+    }
+
+    if (config->grado_multiprogramacion <= 0) {
+        fprintf(stderr, "GRADO_MULTIPROGRAMACION debe ser > 0\n");
         exit(EXIT_FAILURE);
     }
 
@@ -70,7 +76,8 @@ void config_inicializar(char* ruta_config, char* path_job_inicial) {
 
     log_info(logger, "Planificador inicializado (LOG_LEVEL=%s)", config->log_level);
     log_info(logger, "Job inicial: %s", path_job_inicial);
-    log_info(logger, "Configuración cargada: Algoritmo=%s, RR_QUANTUM=%d", config->algoritmo, config->rr_quantum);
+    log_info(logger, "Configuración cargada: Algoritmo=%s, RR_QUANTUM=%d, GRADO_MULTIPROGRAMACION=%d",
+             config->algoritmo, config->rr_quantum, config->grado_multiprogramacion);
 }
 
 void config_finalizar(void) {

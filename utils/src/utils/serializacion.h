@@ -72,6 +72,7 @@ void       paquete_destruir(t_paquete* paquete);
 
 void paquete_agregar(t_paquete* paquete, void* datos, uint32_t tam);
 void paquete_agregar_uint32(t_paquete* paquete, uint32_t valor);
+void paquete_agregar_uint8(t_paquete* paquete, uint8_t valor);
 void paquete_agregar_string(t_paquete* paquete, char* str);
 
 /**

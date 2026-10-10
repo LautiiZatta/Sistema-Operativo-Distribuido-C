@@ -97,6 +97,10 @@ void paquete_agregar_uint32(t_paquete* paquete, uint32_t valor) {
     buffer_agregar_uint32(paquete->buffer, valor);
 }
 
+void paquete_agregar_uint8(t_paquete* paquete, uint8_t valor) {
+    buffer_agregar_uint8(paquete->buffer, valor);
+}
+
 void paquete_agregar_string(t_paquete* paquete, char* str) {
     buffer_agregar_string(paquete->buffer, str);
 }

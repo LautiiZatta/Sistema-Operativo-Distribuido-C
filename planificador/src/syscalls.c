@@ -1,132 +1,82 @@
 #include "syscalls.h"
 #include "colas.h"
-#include "estructuras.h"
-#include "corto_plazo.h"
-#include "utils/protocolo.h"
+#include "cores.h"
+#include "largo_plazo.h"
 
 #include <commons/log.h>
-#include <commons/string.h>
-#include <pthread.h>
-#include <time.h>
-#include <stdlib.h>
-#include <string.h>
-#include <semaphore.h>
-#include <stdbool.h>
 
-extern t_log* logger;
-
-void handle_sys_init_job(int fd_core, char* path_script) {
-    uint32_t jid = proximo_jid();
-    t_pcb* pcb = pcb_crear(jid, path_script);
-
-    log_info(logger, "## (%u) Se crea el Job - Estado: NEW", jid);
-
-    pcb_push_new(pcb);
-    sem_post(&sem_new);
-
-    // INIT_JOB no bloquea: responder OK al Core para que continúe
-    enviar_respuesta_ok(fd_core);
-
-    free(path_script);
+/** EXEC -> READY de un Job cuyo dueño es el caller. */
+static void volver_a_ready(t_pcb* pcb) {
+    t_estado anterior = pcb_mover_estado(pcb, READY);
+    log_cambio_estado(pcb->jid, anterior, READY);
+    pcb_push_ready(pcb);
 }
 
-void handle_sys_exit(int fd_core, uint32_t jid, t_contexto* ctx) {
-    pthread_mutex_lock(&mutex_exec);
-    t_pcb* pcb = pcb_buscar_en_exec(jid);
-
-    if (pcb == NULL) {
-        pthread_mutex_unlock(&mutex_exec);
-        log_warning(logger, "EXIT: JID %u no encontrado en EXEC", jid);
-        enviar_respuesta_ok(fd_core);  // ACK igual para no bloquear Core
-        return;
-    }
-
-    // Actualizar contexto y métricas
-    pcb->contexto = *ctx;
-    struct timespec now;
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    uint64_t delta = diff_ms(pcb->ts_exec_ingreso, now);
-    pcb->tiempo_total_exec_ms += delta;
-
-    // Cancelar timer RR si existe
-    if (pcb->timer_activo) {
-        pcb->timer_cancelado = true;
-        pthread_join(pcb->timer_thread, NULL);
-        pcb->timer_activo = false;
-        pcb->timer_cancelado = false;
-    }
-
-    // Mover a EXIT
-    pcb->estado = EXIT;
-    log_info(logger, "## (%u) Pasa del estado EXEC al estado EXIT", jid);
-    log_info(logger, "## (%u) finalizó su ejecución con motivo de EXIT. Estadísticas: Tiempo total: %lu ms",
-             jid, pcb->tiempo_total_exec_ms);
-
-    pcb_remover_de_exec(jid);
-    // Opcional: pcb_push_exit(pcb);
-    pcb_destruir(pcb);
-
-    pthread_mutex_unlock(&mutex_exec);
-
-    // Responder OK al Core y despachar siguiente
-    enviar_respuesta_ok(fd_core);
-    dispatcher(fd_core);
+/**
+ * El Core informó un JID que no es el que tiene asignado. Con nuestro Core no pasa
+ * (siempre devuelve el JID que se le despachó), así que es un bug de protocolo: se
+ * loguea y no se toca nada. "Recuperar" sacando el Job asignado y liberando el Core
+ * puede despachar dos Jobs al mismo Core si el mensaje era viejo o el Core ya estaba
+ * libre; un Core trabado es visible y no corrompe el estado.
+ */
+static void log_jid_desincronizado(t_core_conectado* core, uint32_t jid, char* mensaje) {
+    log_error(logger, "%s del JID %u, que no ejecuta en el Core %s", mensaje, jid, core->id);
 }
 
-void handle_ctx_update(int fd_core, uint32_t jid, t_contexto* ctx, uint8_t motivo) {
-    pthread_mutex_lock(&mutex_exec);
-    t_pcb* pcb = pcb_buscar_en_exec(jid);
+void handle_sys_init_job(t_core_conectado* core, char* path_script) {
+    uint32_t jid_solicitante;
+    if (core_contar_syscall(core, &jid_solicitante)) {
+        log_info(logger, "## (%u) - Solicitó syscall: INIT_JOB", jid_solicitante);
+    } else {
+        log_warning(logger, "INIT_JOB del Core %s sin Job en ejecución", core->id);
+    }
+    crear_job(path_script);
+    core_enviar_ok(core);  // INIT_JOB no bloquea: el Core sigue ejecutando
+}
 
+void handle_sys_exit(t_core_conectado* core, uint32_t jid, t_contexto* ctx) {
+    t_pcb* pcb = core_tomar_job(core, jid);
     if (pcb == NULL) {
-        pthread_mutex_unlock(&mutex_exec);
-        log_warning(logger, "CTX_UPDATE: JID %u no encontrado en EXEC", jid);
-        dispatcher(fd_core);
+        core_enviar_ok(core);  // no dejar al Core esperando
+        log_jid_desincronizado(core, jid, "SYS_EXIT");
         return;
     }
-
-    // Actualizar contexto y acumular tiempo de ejecución
+    pcb->cant_syscalls++;
+    log_info(logger, "## (%u) - Solicitó syscall: EXIT", jid);
     pcb->contexto = *ctx;
-    struct timespec now;
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    uint64_t delta = diff_ms(pcb->ts_exec_ingreso, now);
-    pcb->tiempo_total_exec_ms += delta;
+    finalizar_job(pcb, MOTIVO_FIN_EXIT);
 
-    if (motivo == MOTIVO_QUANTUM) {
-        // Quantum agotado: volver a READY
-        pcb->estado = READY;
-        clock_gettime(CLOCK_MONOTONIC, &pcb->ts_ready_ingreso);
+    // Primero el OK y después libre: el próximo PCB_DISPATCH llega detrás del OK.
+    core_enviar_ok(core);
+    core_marcar_libre(core);
+}
 
-        log_info(logger, "## (%u) Pasa del estado EXEC al estado READY", jid);
-
-        // Timer se cancela y se recreará en próximo dispatch
-        if (pcb->timer_activo) {
-            pcb->timer_activo = false;
-        }
-
-        pcb_remover_de_exec(jid);
-        pcb_push_ready(pcb);
-
-    } else if (motivo == MOTIVO_EXIT) {
-        // EXIT ya se maneja en handle_sys_exit, pero por si llega por CTX_UPDATE
-        pcb->estado = EXIT;
-        log_info(logger, "## (%u) Pasa del estado EXEC al estado EXIT", jid);
-        log_info(logger, "## (%u) finalizó su ejecución con motivo de EXIT. Estadísticas: Tiempo total: %lu ms",
-                 jid, pcb->tiempo_total_exec_ms);
-
-        if (pcb->timer_activo) {
-            pcb->timer_cancelado = true;
-            pthread_join(pcb->timer_thread, NULL);
-            pcb->timer_activo = false;
-            pcb->timer_cancelado = false;
-        }
-
-        pcb_remover_de_exec(jid);
-        pcb_destruir(pcb);
+void handle_ctx_update(t_core_conectado* core, uint32_t jid, t_contexto* ctx, uint8_t motivo) {
+    t_pcb* pcb = core_tomar_job(core, jid);
+    if (pcb == NULL) {
+        log_jid_desincronizado(core, jid, "CTX_UPDATE");
+        return;
     }
-    // MOTIVO_PAGE_FAULT se manejará en CC3+
+    pcb->contexto = *ctx;
+    if (motivo == MOTIVO_EXIT) {
+        // Fin del Job informado como devolución de contexto (no es un pedido de
+        // syscall, así que no cuenta syscall ni lleva OK: el Core ya quedó libre).
+        finalizar_job(pcb, MOTIVO_FIN_EXIT);
+    } else {
+        if (motivo == MOTIVO_QUANTUM) {
+            log_info(logger, "## (%u) - Desalojado por fin de quantum", jid);
+        } else {
+            log_warning(logger, "JID %u devuelto con motivo %u, no soportado en CC2. Vuelve a READY.", jid, motivo);
+        }
+        volver_a_ready(pcb);
+    }
+    core_marcar_libre(core);
+}
 
-    pthread_mutex_unlock(&mutex_exec);
-
-    // Despachar siguiente job al Core libre
-    dispatcher(fd_core);
+void handle_desconexion_core(t_core_conectado* core) {
+    t_pcb* pcb = core_desconectar(core);  // cierra el fd y libera el Core
+    if (pcb != NULL) {
+        // Enunciado: el Job que estaba en el Core vuelve a READY (sin páginas en CC2).
+        volver_a_ready(pcb);
+    }
 }
