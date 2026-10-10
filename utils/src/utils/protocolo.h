@@ -42,9 +42,10 @@ typedef enum {
     INSTRUCCION,         //!< Placa -> Core: { string instruccion } ("" si PC fuera de rango)
 
     // CC2: Planificador <-> Placa (ciclo de vida del Job)
-    CREAR_JOB,           //!< Planif -> Placa: { uint32 jid, string path_script } -> RESPUESTA_OK
+    CREAR_JOB,           //!< Planif -> Placa: { uint32 jid, string path_script } -> RESPUESTA_OK | RESPUESTA_ERROR
     FINALIZAR_JOB,       //!< Planif -> Placa: { uint32 jid } -> RESPUESTA_OK
 
+    RESPUESTA_ERROR = 0xFFFE, //!< Respuesta de error genérica, sin payload (ej.: CREAR_JOB con archivo inexistente)
     RESPUESTA_OK = 0xFFFF, //!< Respuesta OK genérica, sin payload (valor fijo por compatibilidad)
 } t_cod_op;
 

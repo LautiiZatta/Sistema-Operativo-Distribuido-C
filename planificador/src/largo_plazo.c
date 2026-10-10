@@ -35,8 +35,12 @@ void* hilo_largo_plazo(void* arg) {
             continue;
         }
 
-        // La Placa asocia el archivo al JID antes de que algún Core lo pida.
-        placa_crear_job(pcb->jid, pcb->path_script);
+        // La Placa asocia el archivo al JID antes de que algún Core lo pida. Sin eso
+        // ningún Core podría buscar sus instrucciones: el Job no se admite.
+        if (!placa_crear_job(pcb->jid, pcb->path_script)) {
+            finalizar_job(pcb, "ERROR_CREACION");  // libera el lugar de multiprogramación
+            continue;
+        }
 
         t_estado anterior = pcb_mover_estado(pcb, READY);
         log_cambio_estado(pcb->jid, anterior, READY);

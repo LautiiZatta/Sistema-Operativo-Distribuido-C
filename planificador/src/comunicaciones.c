@@ -41,7 +41,7 @@ void conectar_a_storage(void) {
     fd_storage = conectar_a(config->ip_storage, config->puerto_storage, "STORAGE");
 }
 
-void placa_crear_job(uint32_t jid, char* path_script) {
+bool placa_crear_job(uint32_t jid, char* path_script) {
     pthread_mutex_lock(&mutex_placa);
     int r = enviar_crear_job(fd_placa, jid, path_script);
     if (r == 0) {
@@ -52,6 +52,7 @@ void placa_crear_job(uint32_t jid, char* path_script) {
     if (r != 0) {
         log_error(logger, "La Placa no confirmó CREAR_JOB del JID %u (%s)", jid, path_script);
     }
+    return r == 0;
 }
 
 void placa_finalizar_job(uint32_t jid) {

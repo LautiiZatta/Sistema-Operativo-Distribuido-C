@@ -12,6 +12,20 @@ static void volver_a_ready(t_pcb* pcb) {
     pcb_push_ready(pcb);
 }
 
+/**
+ * El Core informó un JID que no es el que tiene asignado. El Job asignado vuelve a
+ * READY con su último contexto guardado y el Core queda libre: si no, quedaría ocupado
+ * para siempre y el Job retendría su lugar de multiprogramación.
+ */
+static void recuperar_core_desincronizado(t_core_conectado* core, uint32_t jid, char* mensaje) {
+    log_error(logger, "%s del JID %u, que no ejecuta en el Core %s", mensaje, jid, core->id);
+    t_pcb* asignado = core_quitar_job(core);
+    if (asignado != NULL) {
+        volver_a_ready(asignado);
+    }
+    core_marcar_libre(core);
+}
+
 void handle_sys_init_job(t_core_conectado* core, char* path_script) {
     uint32_t jid_solicitante;
     if (core_contar_syscall(core, &jid_solicitante)) {
@@ -26,8 +40,8 @@ void handle_sys_init_job(t_core_conectado* core, char* path_script) {
 void handle_sys_exit(t_core_conectado* core, uint32_t jid, t_contexto* ctx) {
     t_pcb* pcb = core_tomar_job(core, jid);
     if (pcb == NULL) {
-        log_error(logger, "SYS_EXIT del JID %u, que no ejecuta en el Core %s", jid, core->id);
         core_enviar_ok(core);  // no dejar al Core esperando
+        recuperar_core_desincronizado(core, jid, "SYS_EXIT");
         return;
     }
     pcb->cant_syscalls++;
@@ -43,16 +57,21 @@ void handle_sys_exit(t_core_conectado* core, uint32_t jid, t_contexto* ctx) {
 void handle_ctx_update(t_core_conectado* core, uint32_t jid, t_contexto* ctx, uint8_t motivo) {
     t_pcb* pcb = core_tomar_job(core, jid);
     if (pcb == NULL) {
-        log_error(logger, "CTX_UPDATE del JID %u, que no ejecuta en el Core %s", jid, core->id);
+        recuperar_core_desincronizado(core, jid, "CTX_UPDATE");
         return;
     }
     pcb->contexto = *ctx;
-    if (motivo == MOTIVO_QUANTUM) {
-        log_info(logger, "## (%u) - Desalojado por fin de quantum", jid);
+    if (motivo == MOTIVO_EXIT) {
+        // Equivalente a SYS_EXIT pero sin OK: el Core ya quedó libre al devolverlo.
+        finalizar_job(pcb, "EXIT");
     } else {
-        log_warning(logger, "JID %u devuelto con motivo %u, no soportado en CC2. Vuelve a READY.", jid, motivo);
+        if (motivo == MOTIVO_QUANTUM) {
+            log_info(logger, "## (%u) - Desalojado por fin de quantum", jid);
+        } else {
+            log_warning(logger, "JID %u devuelto con motivo %u, no soportado en CC2. Vuelve a READY.", jid, motivo);
+        }
+        volver_a_ready(pcb);
     }
-    volver_a_ready(pcb);
     core_marcar_libre(core);
 }
 

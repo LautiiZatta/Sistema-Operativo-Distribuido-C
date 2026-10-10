@@ -56,6 +56,13 @@ bool core_tomar_envio_si_vigente(t_core_conectado* core, uint32_t nro_despacho);
  */
 t_pcb* core_tomar_job(t_core_conectado* core, uint32_t jid);
 
+/**
+ * @brief Saca el Job que tenga asignado el Core, sea cual sea su JID (recuperación
+ *        ante un mensaje del Core que no coincide con lo asignado).
+ * @return El PCB (el caller pasa a ser su dueño) o NULL si el Core no tenía Job.
+ */
+t_pcb* core_quitar_job(t_core_conectado* core);
+
 /** Cuenta una syscall del Job en ejecución. false si el Core no tiene Job. */
 bool core_contar_syscall(t_core_conectado* core, uint32_t* jid);
 
