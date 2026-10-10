@@ -1,58 +1,32 @@
 #include "colas.h"
-#include "estructuras.h"
 
-#include <commons/collections/list.h>
 #include <commons/collections/queue.h>
-#include <commons/log.h>
-#include <semaphore.h>
 #include <pthread.h>
 #include <stdlib.h>
-#include <string.h>
-
-// ------------------------- Variables globales -------------------------
-
-t_queue* cola_new = NULL;
-t_queue* cola_ready = NULL;
-t_queue* cola_exec = NULL;
-t_queue* cola_exit = NULL;
-
-pthread_mutex_t mutex_new = PTHREAD_MUTEX_INITIALIZER;
-pthread_mutex_t mutex_ready = PTHREAD_MUTEX_INITIALIZER;
-pthread_mutex_t mutex_exec = PTHREAD_MUTEX_INITIALIZER;
-pthread_mutex_t mutex_exit = PTHREAD_MUTEX_INITIALIZER;
 
 sem_t sem_new;
 sem_t sem_ready;
 
-pthread_mutex_t mutex_jid_global = PTHREAD_MUTEX_INITIALIZER;
-uint32_t JID_GLOBAL = 0;
+static t_queue* cola_new = NULL;
+static t_queue* cola_ready = NULL;
 
-// fd externos (definidos en comunicaciones.c / main.c)
-extern int fd_placa;
-extern int fd_storage;
-extern int fd_server;
+static pthread_mutex_t mutex_new = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t mutex_ready = PTHREAD_MUTEX_INITIALIZER;
 
-// ------------------------- Inicialización / Finalización -------------------------
+static pthread_mutex_t mutex_jid_global = PTHREAD_MUTEX_INITIALIZER;
+static uint32_t jid_global = 0;
 
 void colas_inicializar(void) {
     cola_new = queue_create();
     cola_ready = queue_create();
-    cola_exec = queue_create();
-    cola_exit = queue_create();
-
     sem_init(&sem_new, 0, 0);
     sem_init(&sem_ready, 0, 0);
-
-    JID_GLOBAL = 0;
+    jid_global = 0;
 }
 
 void colas_finalizar(void) {
-    // Limpiar colas (los PCB se destruyen aparte)
-    if (cola_new) queue_destroy(cola_new);
-    if (cola_ready) queue_destroy(cola_ready);
-    if (cola_exec) queue_destroy(cola_exec);
-    if (cola_exit) queue_destroy(cola_exit);
-
+    if (cola_new) queue_destroy_and_destroy_elements(cola_new, (void*) pcb_destruir);
+    if (cola_ready) queue_destroy_and_destroy_elements(cola_ready, (void*) pcb_destruir);
     sem_destroy(&sem_new);
     sem_destroy(&sem_ready);
 }
@@ -89,63 +63,11 @@ t_pcb* pcb_pop_ready(void) {
     return pcb;
 }
 
-// ------------------------- Cola EXEC -------------------------
-
-void pcb_push_exec(t_pcb* pcb) {
-    pthread_mutex_lock(&mutex_exec);
-    queue_push(cola_exec, pcb);
-    pthread_mutex_unlock(&mutex_exec);
-}
-
-t_pcb* pcb_pop_exec(void) {
-    pthread_mutex_lock(&mutex_exec);
-    t_pcb* pcb = queue_pop(cola_exec);
-    pthread_mutex_unlock(&mutex_exec);
-    return pcb;
-}
-
-t_pcb* pcb_buscar_en_exec_sin_lock(uint32_t jid) {
-    t_pcb* encontrado = NULL;
-    for (int i = 0; i < queue_size(cola_exec); i++) {
-        t_pcb* pcb = list_get(cola_exec->elements, i);
-        if (pcb->jid == jid) {
-            encontrado = pcb;
-            break;
-        }
-    }
-    return encontrado;
-}
-
-void pcb_remover_de_exec_sin_lock(uint32_t jid) {
-    for (int i = 0; i < queue_size(cola_exec); i++) {
-        t_pcb* pcb = list_get(cola_exec->elements, i);
-        if (pcb->jid == jid) {
-            list_remove(cola_exec->elements, i);
-            break;
-        }
-    }
-}
-
-// ------------------------- Cola EXIT -------------------------
-
-void pcb_push_exit(t_pcb* pcb) {
-    pthread_mutex_lock(&mutex_exit);
-    queue_push(cola_exit, pcb);
-    pthread_mutex_unlock(&mutex_exit);
-}
-
-t_pcb* pcb_pop_exit(void) {
-    pthread_mutex_lock(&mutex_exit);
-    t_pcb* pcb = queue_pop(cola_exit);
-    pthread_mutex_unlock(&mutex_exit);
-    return pcb;
-}
-
 // ------------------------- JID Global -------------------------
 
 uint32_t proximo_jid(void) {
     pthread_mutex_lock(&mutex_jid_global);
-    uint32_t jid = JID_GLOBAL++;
+    uint32_t jid = jid_global++;
     pthread_mutex_unlock(&mutex_jid_global);
     return jid;
 }

@@ -9,24 +9,18 @@ t_pcb* pcb_crear(uint32_t jid, char* path_script) {
     t_pcb* pcb = malloc(sizeof(t_pcb));
     pcb->jid = jid;
     pcb->estado = NEW;
-    contexto_inicializar(&pcb->contexto);
+    memset(&pcb->contexto, 0, sizeof(t_contexto));  // registros en 0 (enunciado)
     pcb->path_script = string_duplicate(path_script);
 
-    clock_gettime(CLOCK_MONOTONIC, &pcb->ts_new_ingreso);
-    pcb->ts_ready_ingreso = (struct timespec){0, 0};
-    pcb->ts_exec_ingreso = (struct timespec){0, 0};
+    clock_gettime(CLOCK_MONOTONIC, &pcb->ts_creacion);
+    pcb->ts_ingreso_estado = pcb->ts_creacion;
 
-    pcb->tiempo_total_exec_ms = 0;
-    pcb->tiempo_acum_ready_ms = 0;
     pcb->tiempo_acum_new_ms = 0;
+    pcb->tiempo_acum_ready_ms = 0;
     pcb->max_mem_dinamica = 0;
     pcb->cant_syscalls = 0;
     pcb->cant_page_faults = 0;
     pcb->cant_transiciones_re = 0;
-
-    pcb->core = NULL;
-    pcb->nro_despacho = 0;
-
     return pcb;
 }
 
@@ -36,45 +30,44 @@ void pcb_destruir(t_pcb* pcb) {
     free(pcb);
 }
 
-void contexto_inicializar(t_contexto* ctx) {
-    if (ctx == NULL) return;
-    memset(ctx, 0, sizeof(t_contexto));
-}
+t_estado pcb_mover_estado(t_pcb* pcb, t_estado nuevo_estado) {
+    struct timespec ahora;
+    clock_gettime(CLOCK_MONOTONIC, &ahora);
 
-void contexto_copiar(t_contexto* dst, t_contexto* src) {
-    if (dst == NULL || src == NULL) return;
-    memcpy(dst, src, sizeof(t_contexto));
-}
-
-void pcb_mover_estado(t_pcb* pcb, t_estado nuevo_estado) {
-    if (pcb == NULL) return;
-
-    struct timespec now;
-    clock_gettime(CLOCK_MONOTONIC, &now);
-
-    // Acumular tiempo en estado anterior
-    if (pcb->estado == READY && pcb->ts_ready_ingreso.tv_sec != 0) {
-        pcb->tiempo_acum_ready_ms += diff_ms(pcb->ts_ready_ingreso, now);
-    } else if (pcb->estado == NEW && pcb->ts_new_ingreso.tv_sec != 0) {
-        pcb->tiempo_acum_new_ms += diff_ms(pcb->ts_new_ingreso, now);
-    } else if (pcb->estado == EXEC && pcb->ts_exec_ingreso.tv_sec != 0) {
-        pcb->tiempo_total_exec_ms += diff_ms(pcb->ts_exec_ingreso, now);
+    t_estado anterior = pcb->estado;
+    uint64_t transcurrido = diff_ms(pcb->ts_ingreso_estado, ahora);
+    if (anterior == NEW) {
+        pcb->tiempo_acum_new_ms += transcurrido;
+    } else if (anterior == READY) {
+        pcb->tiempo_acum_ready_ms += transcurrido;
+    }
+    if (anterior == READY && nuevo_estado == EXEC) {
+        pcb->cant_transiciones_re++;
     }
 
     pcb->estado = nuevo_estado;
+    pcb->ts_ingreso_estado = ahora;
+    return anterior;
+}
 
-    // Inicializar timestamp del nuevo estado
-    if (nuevo_estado == NEW) {
-        pcb->ts_new_ingreso = now;
-    } else if (nuevo_estado == READY) {
-        pcb->ts_ready_ingreso = now;
-    } else if (nuevo_estado == EXEC) {
-        pcb->ts_exec_ingreso = now;
+void log_cambio_estado(uint32_t jid, t_estado anterior, t_estado actual) {
+    log_info(logger, "## (%u) Pasa del estado %s al estado %s",
+             jid, estado_a_string(anterior), estado_a_string(actual));
+}
+
+char* estado_a_string(t_estado estado) {
+    switch (estado) {
+    case NEW:     return "NEW";
+    case READY:   return "READY";
+    case EXEC:    return "EXEC";
+    case BLOCKED: return "BLOCKED";
+    case EXIT:    return "EXIT";
+    default:      return "DESCONOCIDO";
     }
 }
 
-// Helper centralizado
 uint64_t diff_ms(struct timespec inicio, struct timespec fin) {
-    return (uint64_t)(fin.tv_sec - inicio.tv_sec) * 1000 +
-           (fin.tv_nsec - inicio.tv_nsec) / 1000000;
+    int64_t ms = (int64_t) (fin.tv_sec - inicio.tv_sec) * 1000 +
+                 (fin.tv_nsec - inicio.tv_nsec) / 1000000;
+    return ms > 0 ? (uint64_t) ms : 0;
 }
