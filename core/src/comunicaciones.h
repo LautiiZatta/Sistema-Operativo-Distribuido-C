@@ -24,7 +24,8 @@ void conectar_a_placa(void);
 /**
  * @brief Hilo receptor del Planificador (pasar a pthread_create).
  *        PCB_DISPATCH -> slot + sem_dispatch; INT_QUANTUM -> flag de interrupción;
- *        RESPUESTA_OK -> sem_respuesta_syscall; desconexión/error -> core_detener().
+ *        RESPUESTA_OK -> sem_respuesta_syscall (sólo si hay syscall pendiente);
+ *        desconexión/error -> core_detener().
  */
 void* hilo_receptor_planificador(void* arg);
 
@@ -35,7 +36,7 @@ void detener_receptor(void);
  * @brief Fetch: pide a la Placa la instrucción `pc` del Job y espera la respuesta.
  * @return String malloc'eado ("" si el PC está fuera de rango), o NULL ante error.
  */
-char* pedir_instruccion(uint32_t jid, uint32_t pc, char* path_script);
+char* pedir_instruccion(uint32_t jid, uint32_t pc);
 
 void cerrar_conexiones(void);
 

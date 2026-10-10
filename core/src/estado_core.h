@@ -14,6 +14,7 @@
  *
  * Orden de locks (para no tener deadlock): siempre mutex_job y DESPUÉS
  * mutex_interrupcion. Nunca se hace send/recv/log con un mutex tomado.
+ * mutex_job protege también core_activo y esperando_respuesta_syscall.
  */
 
 /**
@@ -24,7 +25,6 @@
 typedef struct {
     uint32_t jid;
     t_contexto contexto;
-    char* path_script;   //!< malloc; el ciclo se queda con la propiedad al tomarlo.
     bool en_ejecucion;   //!< true desde el dispatch hasta que el Job sale del Core.
 } t_job_actual;
 
@@ -43,6 +43,19 @@ void estado_core_destruir(void);
 
 /** true mientras la conexión con el Planificador siga viva y no hubo error fatal. */
 bool core_esta_activo(void);
+
+/**
+ * @brief El ciclo avisa que va a mandar una syscall y espera su RESPUESTA_OK.
+ *        Se llama ANTES del send, así el OK nunca llega antes que la marca.
+ */
+void syscall_marcar_pendiente(void);
+
+/**
+ * @brief El receptor entrega un RESPUESTA_OK: si había una syscall pendiente la
+ *        da por respondida y despierta al ciclo (sem_respuesta_syscall).
+ * @return false si el OK no fue pedido (el caller lo descarta con WARNING).
+ */
+bool syscall_entregar_respuesta(void);
 
 /** Marca el fin del Core y despierta al ciclo (sem_dispatch y sem_respuesta_syscall). */
 void core_detener(void);

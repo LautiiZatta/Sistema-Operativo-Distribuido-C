@@ -25,15 +25,21 @@ static bool esperar_respuesta_syscall(void) {
     return core_esta_activo();
 }
 
-/** EXIT: PC++ (la instrucción terminó), libera el slot, SYS_EXIT y espera el OK. */
-static t_resultado_ciclo ejecutar_exit(uint32_t jid, t_contexto* ctx) {
-    ctx->PC++;
+/** Libera el slot, manda SYS_EXIT con el contexto tal cual y espera el OK. */
+static t_resultado_ciclo devolver_por_exit(uint32_t jid, t_contexto* ctx) {
     job_liberar();
+    syscall_marcar_pendiente();
     if (enviar_sys_exit(fd_planificador, jid, ctx) != 0) {
         log_error(logger, "No se pudo enviar SYS_EXIT del JID %u", jid);
         return CICLO_FATAL;
     }
     return esperar_respuesta_syscall() ? CICLO_JOB_SALE : CICLO_FATAL;
+}
+
+/** EXIT: PC++ (la instrucción terminó) y devuelve el Job con SYS_EXIT. */
+static t_resultado_ciclo ejecutar_exit(uint32_t jid, t_contexto* ctx) {
+    ctx->PC++;
+    return devolver_por_exit(jid, ctx);
 }
 
 /** Execute: devuelve el resultado y, por `pc_modificado`, si se omite el PC++. */
@@ -48,7 +54,12 @@ static t_resultado_ciclo ejecutar(t_instruccion* instruccion, uint32_t jid, t_co
 
     switch (instruccion->tipo) {
     case INIT_JOB:
-        if (instruccion->cant_params < 1 || enviar_sys_init_job(fd_planificador, instruccion->params[0]) != 0) {
+        if (instruccion->cant_params < 1) {
+            log_error(logger, "JID %u - INIT_JOB sin archivo de instrucciones", jid);
+            return CICLO_FATAL;
+        }
+        syscall_marcar_pendiente();
+        if (enviar_sys_init_job(fd_planificador, instruccion->params[0]) != 0) {
             log_error(logger, "No se pudo enviar SYS_INIT_JOB del JID %u", jid);
             return CICLO_FATAL;
         }
@@ -85,14 +96,18 @@ static t_resultado_ciclo chequear_interrupcion(uint32_t jid, t_contexto* ctx) {
 }
 
 /** Un ciclo completo: Fetch -> Decode -> Execute -> PC++ -> Check Interrupt. */
-static t_resultado_ciclo ejecutar_ciclo(uint32_t jid, t_contexto* ctx, char* path_script) {
+static t_resultado_ciclo ejecutar_ciclo(uint32_t jid, t_contexto* ctx) {
     // Fetch
     log_info(logger, "## JID: %u - FETCH - Program Counter: %u", jid, ctx->PC);
-    char* linea = pedir_instruccion(jid, ctx->PC, path_script);
-    if (linea == NULL || linea[0] == '\0') {
-        log_error(logger, "JID %u - No hay instrucción para el PC %u. El Core se detiene.", jid, ctx->PC);
+    char* linea = pedir_instruccion(jid, ctx->PC);
+    if (linea == NULL) {
+        return CICLO_FATAL;  // la Placa se cayó: ya se logueó en pedir_instruccion
+    }
+    if (linea[0] == '\0') {
+        // PC fuera de rango: termina sólo este Job, el Core sigue atendiendo.
+        log_warning(logger, "JID %u - No hay instrucción para el PC %u. Se finaliza el Job.", jid, ctx->PC);
         free(linea);
-        return CICLO_FATAL;
+        return devolver_por_exit(jid, ctx);
     }
 
     // Decode
@@ -117,13 +132,11 @@ static t_resultado_ciclo ejecutar_ciclo(uint32_t jid, t_contexto* ctx, char* pat
     return chequear_interrupcion(jid, ctx);
 }
 
-/** Toma el Job del slot (copia del contexto y propiedad del path). */
-static void tomar_job(uint32_t* jid, t_contexto* ctx, char** path_script) {
+/** Toma el Job del slot (copia de JID y contexto). */
+static void tomar_job(uint32_t* jid, t_contexto* ctx) {
     pthread_mutex_lock(&mutex_job);
     *jid = job_actual.jid;
     *ctx = job_actual.contexto;
-    *path_script = job_actual.path_script;
-    job_actual.path_script = NULL;
     pthread_mutex_unlock(&mutex_job);
 }
 
@@ -136,14 +149,12 @@ void ciclo_instruccion_ejecutar(void) {
 
         uint32_t jid;
         t_contexto ctx;
-        char* path_script = NULL;
-        tomar_job(&jid, &ctx, &path_script);
+        tomar_job(&jid, &ctx);
 
         t_resultado_ciclo resultado = CICLO_CONTINUA;
         while (resultado == CICLO_CONTINUA && core_esta_activo()) {
-            resultado = ejecutar_ciclo(jid, &ctx, path_script);
+            resultado = ejecutar_ciclo(jid, &ctx);
         }
-        free(path_script);
 
         if (resultado == CICLO_FATAL || !core_esta_activo()) {
             core_detener();

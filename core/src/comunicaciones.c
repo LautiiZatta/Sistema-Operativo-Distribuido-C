@@ -45,6 +45,12 @@ void conectar_a_placa(void) {
 
 // ------------------------- Hilo receptor (demux) -------------------------
 
+/**
+ * PCB_DISPATCH: llena el slot del Job y despierta al ciclo. El path sólo se usa
+ * para el log DEBUG (el Fetch va por JID + PC, D-CC2-4).
+ * Si ya hay un Job en ejecución es una violación de protocolo (el Planificador
+ * sólo despacha a Cores libres): se loguea ERROR con ambos JIDs y se descarta.
+ */
 static void recibir_dispatch(t_paquete* paquete) {
     uint32_t jid = buffer_leer_uint32(paquete->buffer);
     t_contexto contexto;
@@ -53,11 +59,10 @@ static void recibir_dispatch(t_paquete* paquete) {
 
     pthread_mutex_lock(&mutex_job);
     bool ocupado = job_actual.en_ejecucion;
+    uint32_t jid_en_ejecucion = job_actual.jid;
     if (!ocupado) {
-        free(job_actual.path_script);  // por si el ciclo no llegó a tomarlo
         job_actual.jid = jid;
         job_actual.contexto = contexto;
-        job_actual.path_script = path_script;
         job_actual.en_ejecucion = true;
         // Dispatch nuevo: cualquier interrupción anotada es de un Job viejo.
         pthread_mutex_lock(&mutex_interrupcion);
@@ -67,12 +72,13 @@ static void recibir_dispatch(t_paquete* paquete) {
     pthread_mutex_unlock(&mutex_job);
 
     if (ocupado) {
-        log_warning(logger, "PCB_DISPATCH del JID %u con el Core ocupado. Se descarta.", jid);
-        free(path_script);
-        return;
+        log_error(logger, "PCB_DISPATCH del JID %u con el JID %u en ejecución (violación de protocolo). Se descarta el JID %u.",
+                  jid, jid_en_ejecucion, jid);
+    } else {
+        log_debug(logger, "PCB_DISPATCH recibido: JID %u - PC %u - Script %s", jid, contexto.PC, path_script);
+        sem_post(&sem_dispatch);
     }
-    log_debug(logger, "PCB_DISPATCH recibido: JID %u - PC %u - Script %s", jid, contexto.PC, path_script);
-    sem_post(&sem_dispatch);
+    free(path_script);
 }
 
 static void recibir_interrupcion(t_paquete* paquete) {
@@ -109,7 +115,9 @@ void* hilo_receptor_planificador(void* arg) {
                 recibir_interrupcion(paquete);
                 break;
             case RESPUESTA_OK:
-                sem_post(&sem_respuesta_syscall);
+                if (!syscall_entregar_respuesta()) {
+                    log_warning(logger, "RESPUESTA_OK sin syscall pendiente. Se descarta.");
+                }
                 break;
             default:
                 log_warning(logger, "Código de operación inesperado del Planificador: %u",
@@ -140,8 +148,8 @@ void detener_receptor(void) {
 
 // ------------------------- Fetch a la Placa -------------------------
 
-char* pedir_instruccion(uint32_t jid, uint32_t pc, char* path_script) {
-    if (enviar_obtener_instruccion(fd_placa, jid, pc, path_script) != 0) {
+char* pedir_instruccion(uint32_t jid, uint32_t pc) {
+    if (enviar_obtener_instruccion(fd_placa, jid, pc) != 0) {
         log_error(logger, "No se pudo pedir la instrucción %u del JID %u a la Placa", pc, jid);
         return NULL;
     }

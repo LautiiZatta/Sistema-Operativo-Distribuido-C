@@ -38,8 +38,12 @@ typedef enum {
     INT_QUANTUM,         //!< Planif -> Core: { uint32 jid }
 
     // CC2: Core <-> Placa (Fetch)
-    OBTENER_INSTRUCCION, //!< Core -> Placa: { uint32 jid, uint32 pc, string path_script }
+    OBTENER_INSTRUCCION, //!< Core -> Placa: { uint32 jid, uint32 pc } (PC base 0)
     INSTRUCCION,         //!< Placa -> Core: { string instruccion } ("" si PC fuera de rango)
+
+    // CC2: Planificador <-> Placa (ciclo de vida del Job)
+    CREAR_JOB,           //!< Planif -> Placa: { uint32 jid, string path_script } -> RESPUESTA_OK
+    FINALIZAR_JOB,       //!< Planif -> Placa: { uint32 jid } -> RESPUESTA_OK
 
     RESPUESTA_OK = 0xFFFF, //!< Respuesta OK genérica, sin payload (valor fijo por compatibilidad)
 } t_cod_op;
@@ -119,6 +123,12 @@ int enviar_int_quantum(int fd, uint32_t jid);
 /** Envía respuesta OK genérica (paquete vacío con cod_op = RESPUESTA_OK). Retorna 0 si OK. */
 int enviar_respuesta_ok(int fd);
 
+/**
+ * @brief Espera la respuesta a un pedido (request/response).
+ * @return 0 si llegó RESPUESTA_OK, -1 ante error/desconexión u otro opcode.
+ */
+int recibir_respuesta_ok(int fd);
+
 /** Recibe SYS_INIT_JOB: lee path_script. Retorna string malloc'eado o NULL. */
 char* recibir_sys_init_job(int fd);
 
@@ -136,8 +146,11 @@ int recibir_int_quantum(int fd, uint32_t* jid);
 
 // ------------------------- Helpers lado Core (CC2) -------------------------
 
-/** Envía OBTENER_INSTRUCCION: { jid, pc, path_script }. Retorna 0 si OK. */
-int enviar_obtener_instruccion(int fd, uint32_t jid, uint32_t pc, char* path_script);
+/**
+ * @brief Envía OBTENER_INSTRUCCION: { jid, pc }. La Placa ya asoció el archivo
+ *        al JID con CREAR_JOB, así que el path no viaja. Retorna 0 si OK.
+ */
+int enviar_obtener_instruccion(int fd, uint32_t jid, uint32_t pc);
 
 /**
  * @brief Recibe INSTRUCCION: { string instruccion }.
@@ -154,5 +167,17 @@ int enviar_sys_exit(int fd, uint32_t jid, t_contexto* ctx);
 
 /** Envía CTX_UPDATE: { jid, contexto, uint8 motivo }. Retorna 0 si OK. */
 int enviar_ctx_update(int fd, uint32_t jid, t_contexto* ctx, t_motivo_interrupcion motivo);
+
+// ------------------------- Helpers Planificador -> Placa (CC2) -------------------------
+
+/**
+ * @brief Envía CREAR_JOB: { jid, path_script }. La Placa asocia el archivo al JID
+ *        (si el path es relativo, lo resuelve contra su PATH_INSTRUCCIONES).
+ *        El caller espera la respuesta con recibir_respuesta_ok(). Retorna 0 si OK.
+ */
+int enviar_crear_job(int fd, uint32_t jid, char* path_script);
+
+/** Envía FINALIZAR_JOB: { jid }. El caller espera recibir_respuesta_ok(). Retorna 0 si OK. */
+int enviar_finalizar_job(int fd, uint32_t jid);
 
 #endif /* UTILS_PROTOCOLO_H_ */

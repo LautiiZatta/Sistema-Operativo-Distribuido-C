@@ -140,6 +140,16 @@ int enviar_respuesta_ok(int fd) {
     return r;
 }
 
+int recibir_respuesta_ok(int fd) {
+    t_paquete* paquete = NULL;
+    if (paquete_recibir(fd, &paquete) != RECEPCION_OK) {
+        return -1;
+    }
+    int ok = paquete->codigo_operacion == RESPUESTA_OK ? 0 : -1;
+    paquete_destruir(paquete);
+    return ok;
+}
+
 char* recibir_sys_init_job(int fd) {
     t_paquete* paquete = NULL;
     if (paquete_recibir(fd, &paquete) != RECEPCION_OK) {
@@ -217,11 +227,10 @@ int recibir_int_quantum(int fd, uint32_t* jid) {
 
 // ------------------------- Helpers lado Core (CC2) -------------------------
 
-int enviar_obtener_instruccion(int fd, uint32_t jid, uint32_t pc, char* path_script) {
+int enviar_obtener_instruccion(int fd, uint32_t jid, uint32_t pc) {
     t_paquete* paquete = paquete_crear(OBTENER_INSTRUCCION);
     paquete_agregar_uint32(paquete, jid);
     paquete_agregar_uint32(paquete, pc);
-    paquete_agregar_string(paquete, path_script != NULL ? path_script : "");
     int r = paquete_enviar(paquete, fd);
     paquete_destruir(paquete);
     return r;
@@ -263,6 +272,25 @@ int enviar_ctx_update(int fd, uint32_t jid, t_contexto* ctx, t_motivo_interrupci
     paquete_agregar_uint32(paquete, jid);
     paquete_agregar_contexto(paquete, ctx);
     paquete_agregar_uint8(paquete, (uint8_t) motivo);
+    int r = paquete_enviar(paquete, fd);
+    paquete_destruir(paquete);
+    return r;
+}
+
+// ------------------------- Helpers Planificador -> Placa (CC2) -------------------------
+
+int enviar_crear_job(int fd, uint32_t jid, char* path_script) {
+    t_paquete* paquete = paquete_crear(CREAR_JOB);
+    paquete_agregar_uint32(paquete, jid);
+    paquete_agregar_string(paquete, path_script != NULL ? path_script : "");
+    int r = paquete_enviar(paquete, fd);
+    paquete_destruir(paquete);
+    return r;
+}
+
+int enviar_finalizar_job(int fd, uint32_t jid) {
+    t_paquete* paquete = paquete_crear(FINALIZAR_JOB);
+    paquete_agregar_uint32(paquete, jid);
     int r = paquete_enviar(paquete, fd);
     paquete_destruir(paquete);
     return r;
