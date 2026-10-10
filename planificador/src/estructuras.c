@@ -24,9 +24,8 @@ t_pcb* pcb_crear(uint32_t jid, char* path_script) {
     pcb->cant_page_faults = 0;
     pcb->cant_transiciones_re = 0;
 
-    pcb->timer_thread = 0;
-    pcb->timer_activo = false;
-    pcb->timer_cancelado = false;
+    pcb->core = NULL;
+    pcb->nro_despacho = 0;
 
     return pcb;
 }

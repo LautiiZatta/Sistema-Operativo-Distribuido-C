@@ -7,6 +7,8 @@
 #include <time.h>
 #include <pthread.h>
 #include <semaphore.h>
+#include <stdbool.h>
+#include <inttypes.h>
 
 /**
  * @file estructuras.h
@@ -49,11 +51,20 @@ typedef struct {
     uint32_t cant_page_faults;          // CC3+: cantidad page faults
     uint32_t cant_transiciones_re;      // CC3+: transiciones READY->EXEC
 
-    // Para RR: hilo timer activo
-    pthread_t timer_thread;
-    bool timer_activo;
-    bool timer_cancelado;
+    // Despacho actual (protegidos por mutex_exec mientras el PCB está en EXEC)
+    struct t_core_conectado* core;      // Core donde ejecuta (NULL si ninguno)
+    uint32_t nro_despacho;              // Secuencia del último dispatch (timer RR)
 } t_pcb;
+
+/**
+ * @struct t_core_conectado
+ * @brief Un Core conectado. mutex_envio serializa TODO lo que se escribe en su
+ *        fd (dispatch, INT_QUANTUM, OK) porque escriben varios hilos (P7).
+ */
+typedef struct t_core_conectado {
+    int fd;
+    pthread_mutex_t mutex_envio;
+} t_core_conectado;
 
 /**
  * @struct t_planif_config
@@ -72,11 +83,12 @@ typedef struct {
 
 /**
  * @struct t_timer_args
- * @brief Argumentos para el hilo timer de quantum (RR).
+ * @brief Argumentos del hilo timer de quantum (RR). El hilo es detached y los
+ *        libera él mismo; si el despacho ya no es el vigente no hace nada (P3/P6).
  */
 typedef struct {
     uint32_t jid;
-    int fd_core;
+    uint32_t nro_despacho;
     int quantum_ms;
 } t_timer_args;
 

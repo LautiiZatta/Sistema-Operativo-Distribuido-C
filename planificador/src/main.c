@@ -23,10 +23,10 @@ int main(int argc, char* argv[]) {
     conectar_a_placa();
     conectar_a_storage();
 
-    // 3. Crear Job Inicial (JID=0) en NEW -> el hilo largo plazo lo mueve a READY
-    t_pcb* pcb_inicial = pcb_crear(0, argv[2]);
+    // 3. Crear Job Inicial en NEW (toma el JID 0 de proximo_jid: P4) -> el hilo
+    //    de largo plazo lo mueve a READY. pcb_push_new ya hace el sem_post (P5).
+    t_pcb* pcb_inicial = pcb_crear(proximo_jid(), argv[2]);
     pcb_push_new(pcb_inicial);
-    sem_post(&sem_new);
 
     // 4. Iniciar hilo de largo plazo (NEW -> READY)
     pthread_t hilo_largo;

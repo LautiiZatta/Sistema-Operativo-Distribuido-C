@@ -5,128 +5,69 @@
 #include "utils/protocolo.h"
 
 #include <commons/log.h>
-#include <commons/string.h>
 #include <pthread.h>
-#include <time.h>
 #include <stdlib.h>
-#include <string.h>
-#include <semaphore.h>
-#include <stdbool.h>
+#include <inttypes.h>
 
-extern t_log* logger;
+/** Saca el JID de EXEC (bajo mutex_exec) y lo desliga del Core. NULL si no estaba. */
+static t_pcb* sacar_de_exec(uint32_t jid) {
+    pthread_mutex_lock(&mutex_exec);
+    t_pcb* pcb = pcb_buscar_en_exec_sin_lock(jid);
+    if (pcb != NULL) {
+        pcb_remover_de_exec_sin_lock(jid);
+        pcb->core = NULL;  // un timer viejo ya no lo encuentra (P6)
+    }
+    pthread_mutex_unlock(&mutex_exec);
+    return pcb;
+}
 
-void handle_sys_init_job(int fd_core, char* path_script) {
+static void finalizar_job(t_pcb* pcb) {
+    pcb_mover_estado(pcb, EXIT);
+    log_info(logger, "## (%u) Pasa del estado EXEC al estado EXIT", pcb->jid);
+    log_info(logger, "## (%u) finalizó su ejecución con motivo de EXIT. Estadísticas: Tiempo total: %" PRIu64 " ms",
+             pcb->jid, pcb->tiempo_total_exec_ms);
+    pcb_destruir(pcb);
+}
+
+void handle_sys_init_job(t_core_conectado* core, char* path_script) {
     uint32_t jid = proximo_jid();
     t_pcb* pcb = pcb_crear(jid, path_script);
-
     log_info(logger, "## (%u) Se crea el Job - Estado: NEW", jid);
-
-    pcb_push_new(pcb);
-    sem_post(&sem_new);
+    pcb_push_new(pcb);  // ya hace el sem_post (P5)
 
     // INIT_JOB no bloquea: responder OK al Core para que continúe
-    enviar_respuesta_ok(fd_core);
-
+    enviar_ok_a_core(core);
     free(path_script);
 }
 
-void handle_sys_exit(int fd_core, uint32_t jid, t_contexto* ctx) {
-    pthread_mutex_lock(&mutex_exec);
-    t_pcb* pcb = pcb_buscar_en_exec(jid);
-
+void handle_sys_exit(t_core_conectado* core, uint32_t jid, t_contexto* ctx) {
+    t_pcb* pcb = sacar_de_exec(jid);
     if (pcb == NULL) {
-        pthread_mutex_unlock(&mutex_exec);
         log_warning(logger, "EXIT: JID %u no encontrado en EXEC", jid);
-        enviar_respuesta_ok(fd_core);  // ACK igual para no bloquear Core
-        return;
+    } else {
+        pcb->contexto = *ctx;
+        finalizar_job(pcb);
     }
 
-    // Actualizar contexto y métricas
-    pcb->contexto = *ctx;
-    struct timespec now;
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    uint64_t delta = diff_ms(pcb->ts_exec_ingreso, now);
-    pcb->tiempo_total_exec_ms += delta;
-
-    // Cancelar timer RR si existe
-    if (pcb->timer_activo) {
-        pcb->timer_cancelado = true;
-        pthread_join(pcb->timer_thread, NULL);
-        pcb->timer_activo = false;
-        pcb->timer_cancelado = false;
-    }
-
-    // Mover a EXIT
-    pcb->estado = EXIT;
-    log_info(logger, "## (%u) Pasa del estado EXEC al estado EXIT", jid);
-    log_info(logger, "## (%u) finalizó su ejecución con motivo de EXIT. Estadísticas: Tiempo total: %lu ms",
-             jid, pcb->tiempo_total_exec_ms);
-
-    pcb_remover_de_exec(jid);
-    // Opcional: pcb_push_exit(pcb);
-    pcb_destruir(pcb);
-
-    pthread_mutex_unlock(&mutex_exec);
-
-    // Responder OK al Core y despachar siguiente
-    enviar_respuesta_ok(fd_core);
-    dispatcher(fd_core);
+    // Responder OK al Core (ACK igual si no estaba) y despachar siguiente
+    enviar_ok_a_core(core);
+    dispatcher(core);
 }
 
-void handle_ctx_update(int fd_core, uint32_t jid, t_contexto* ctx, uint8_t motivo) {
-    pthread_mutex_lock(&mutex_exec);
-    t_pcb* pcb = pcb_buscar_en_exec(jid);
-
+void handle_ctx_update(t_core_conectado* core, uint32_t jid, t_contexto* ctx, uint8_t motivo) {
+    t_pcb* pcb = sacar_de_exec(jid);
     if (pcb == NULL) {
-        pthread_mutex_unlock(&mutex_exec);
         log_warning(logger, "CTX_UPDATE: JID %u no encontrado en EXEC", jid);
-        dispatcher(fd_core);
-        return;
-    }
-
-    // Actualizar contexto y acumular tiempo de ejecución
-    pcb->contexto = *ctx;
-    struct timespec now;
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    uint64_t delta = diff_ms(pcb->ts_exec_ingreso, now);
-    pcb->tiempo_total_exec_ms += delta;
-
-    if (motivo == MOTIVO_QUANTUM) {
-        // Quantum agotado: volver a READY
-        pcb->estado = READY;
-        clock_gettime(CLOCK_MONOTONIC, &pcb->ts_ready_ingreso);
-
-        log_info(logger, "## (%u) Pasa del estado EXEC al estado READY", jid);
-
-        // Timer se cancela y se recreará en próximo dispatch
-        if (pcb->timer_activo) {
-            pcb->timer_activo = false;
+    } else {
+        pcb->contexto = *ctx;
+        if (motivo == MOTIVO_QUANTUM) {
+            log_info(logger, "## (%u) - Desalojado por fin de quantum", jid);
+            pcb_mover_estado(pcb, READY);
+            log_info(logger, "## (%u) Pasa del estado EXEC al estado READY", jid);
+            pcb_push_ready(pcb);
+        } else {
+            finalizar_job(pcb);
         }
-
-        pcb_remover_de_exec(jid);
-        pcb_push_ready(pcb);
-
-    } else if (motivo == MOTIVO_EXIT) {
-        // EXIT ya se maneja en handle_sys_exit, pero por si llega por CTX_UPDATE
-        pcb->estado = EXIT;
-        log_info(logger, "## (%u) Pasa del estado EXEC al estado EXIT", jid);
-        log_info(logger, "## (%u) finalizó su ejecución con motivo de EXIT. Estadísticas: Tiempo total: %lu ms",
-                 jid, pcb->tiempo_total_exec_ms);
-
-        if (pcb->timer_activo) {
-            pcb->timer_cancelado = true;
-            pthread_join(pcb->timer_thread, NULL);
-            pcb->timer_activo = false;
-            pcb->timer_cancelado = false;
-        }
-
-        pcb_remover_de_exec(jid);
-        pcb_destruir(pcb);
     }
-    // MOTIVO_PAGE_FAULT se manejará en CC3+
-
-    pthread_mutex_unlock(&mutex_exec);
-
-    // Despachar siguiente job al Core libre
-    dispatcher(fd_core);
+    dispatcher(core);
 }

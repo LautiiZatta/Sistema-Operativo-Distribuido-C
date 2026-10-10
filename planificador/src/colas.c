@@ -104,8 +104,7 @@ t_pcb* pcb_pop_exec(void) {
     return pcb;
 }
 
-t_pcb* pcb_buscar_en_exec(uint32_t jid) {
-    pthread_mutex_lock(&mutex_exec);
+t_pcb* pcb_buscar_en_exec_sin_lock(uint32_t jid) {
     t_pcb* encontrado = NULL;
     for (int i = 0; i < queue_size(cola_exec); i++) {
         t_pcb* pcb = list_get(cola_exec->elements, i);
@@ -114,12 +113,10 @@ t_pcb* pcb_buscar_en_exec(uint32_t jid) {
             break;
         }
     }
-    pthread_mutex_unlock(&mutex_exec);
     return encontrado;
 }
 
-void pcb_remover_de_exec(uint32_t jid) {
-    pthread_mutex_lock(&mutex_exec);
+void pcb_remover_de_exec_sin_lock(uint32_t jid) {
     for (int i = 0; i < queue_size(cola_exec); i++) {
         t_pcb* pcb = list_get(cola_exec->elements, i);
         if (pcb->jid == jid) {
@@ -127,7 +124,6 @@ void pcb_remover_de_exec(uint32_t jid) {
             break;
         }
     }
-    pthread_mutex_unlock(&mutex_exec);
 }
 
 // ------------------------- Cola EXIT -------------------------

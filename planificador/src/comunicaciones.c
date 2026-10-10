@@ -7,6 +7,7 @@
 
 #include <commons/log.h>
 #include <commons/collections/queue.h>
+#include <commons/collections/list.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -50,6 +51,27 @@ typedef struct {
     int fd_core;
 } t_args_core;
 
+/**
+ * Desliga el Core de los PCB en EXEC (bajo mutex_exec) para que ningún timer lo
+ * vuelva a usar, espera a quien esté enviando (lock/unlock de mutex_envio) y lo
+ * libera. Orden de locks: mutex_exec -> core->mutex_envio.
+ */
+static void desligar_core(t_core_conectado* core) {
+    pthread_mutex_lock(&mutex_exec);
+    for (int i = 0; i < queue_size(cola_exec); i++) {
+        t_pcb* pcb = list_get(cola_exec->elements, i);
+        if (pcb->core == core) {
+            pcb->core = NULL;
+        }
+    }
+    pthread_mutex_unlock(&mutex_exec);
+
+    pthread_mutex_lock(&core->mutex_envio);
+    pthread_mutex_unlock(&core->mutex_envio);
+    pthread_mutex_destroy(&core->mutex_envio);
+    free(core);
+}
+
 static void* atender_core(void* ptr) {
     t_args_core* args = ptr;
     int fd_core = args->fd_core;
@@ -75,6 +97,10 @@ static void* atender_core(void* ptr) {
     responder_handshake_ok(fd_core);
     handshake_destruir(handshake);
 
+    t_core_conectado* core = malloc(sizeof(t_core_conectado));
+    core->fd = fd_core;
+    pthread_mutex_init(&core->mutex_envio, NULL);
+
     // Loop principal: recibir opcodes y despachar
     bool activa = true;
     while (activa) {
@@ -87,7 +113,7 @@ static void* atender_core(void* ptr) {
             case SYS_INIT_JOB: {
                 char* path_script = buffer_leer_string(paquete->buffer);
                 paquete_destruir(paquete);
-                handle_sys_init_job(fd_core, path_script);
+                handle_sys_init_job(core, path_script);
                 break;
             }
             case SYS_EXIT: {
@@ -95,7 +121,7 @@ static void* atender_core(void* ptr) {
                 t_contexto ctx;
                 buffer_leer_contexto(paquete->buffer, &ctx);
                 paquete_destruir(paquete);
-                handle_sys_exit(fd_core, jid, &ctx);
+                handle_sys_exit(core, jid, &ctx);
                 break;
             }
             case CTX_UPDATE: {
@@ -104,7 +130,7 @@ static void* atender_core(void* ptr) {
                 buffer_leer_contexto(paquete->buffer, &ctx);
                 uint8_t motivo = buffer_leer_uint8(paquete->buffer);
                 paquete_destruir(paquete);
-                handle_ctx_update(fd_core, jid, &ctx, motivo);
+                handle_ctx_update(core, jid, &ctx, motivo);
                 break;
             }
             default:
@@ -126,13 +152,8 @@ static void* atender_core(void* ptr) {
         }
     }
 
-    // Si había un job ejecutándose en este Core, volver a READY
-    // (En CC2 no hay page locking, solo mover a READY)
     log_warning(logger, "Core desconectado en FD %d", fd_core);
-    // Nota: Para manejar correctamente la reconexión del job, se necesitaría
-    // guardar fd_core en el PCB. En CC2 se asume que no hay desconexiones
-    // durante ejecución activa o se maneja en checkpoints posteriores.
-
+    desligar_core(core);
     cerrar_conexion(fd_core);
     return NULL;
 }
