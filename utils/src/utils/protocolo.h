@@ -45,6 +45,21 @@ typedef enum {
     CREAR_JOB,           //!< Planif -> Placa: { uint32 jid, string path_script } -> RESPUESTA_OK | RESPUESTA_ERROR
     FINALIZAR_JOB,       //!< Planif -> Placa: { uint32 jid } -> RESPUESTA_OK
 
+    // CC3: memoria de usuario de la Placa
+    OBTENER_TAM_PAGINA,  //!< Core -> Placa: sin payload -> RESPUESTA_TAM_PAGINA
+    RESPUESTA_TAM_PAGINA,//!< Placa -> Core: { uint32 tam_pagina }
+    RESERVAR_MEMORIA,    //!< Planif -> Placa: { uint32 jid, uint32 tamanio } -> DIRECCION_LOGICA | RESPUESTA_ERROR (sin Offload)
+    DIRECCION_LOGICA,    //!< Placa -> Planif: { uint32 direccion_logica }
+    LIBERAR_MEMORIA,     //!< Planif -> Placa: { uint32 jid, uint32 direccion_logica } -> RESPUESTA_OK | RESPUESTA_ERROR
+    OBTENER_MARCO,       //!< Core -> Placa: { uint32 jid, uint32 pagina } -> MARCO | PAGE_FAULT | RESPUESTA_ERROR
+    MARCO,               //!< Placa -> Core: { uint32 marco }. La página queda lockeada.
+    PAGE_FAULT,          //!< Placa -> Core: sin payload
+    CARGAR_PAGINA,       //!< Planif -> Placa: { uint32 jid, uint32 pagina } -> RESPUESTA_OK | RESPUESTA_ERROR
+    LEER_MEMORIA,        //!< Core/Planif -> Placa: { uint32 jid, uint32 dir_fisica, uint32 tamanio } -> DATOS | RESPUESTA_ERROR
+    DATOS,               //!< Placa -> Core/Planif: { uint32 tamanio, bytes }
+    ESCRIBIR_MEMORIA,    //!< Core/Planif -> Placa: { uint32 jid, uint32 dir_fisica, uint32 tamanio, bytes } -> RESPUESTA_OK | RESPUESTA_ERROR
+    DESLOCKEAR_PAGINAS,  //!< Core/Planif -> Placa: { uint32 jid } -> RESPUESTA_OK
+
     RESPUESTA_ERROR = 0xFFFE, //!< Respuesta de error genérica, sin payload (ej.: CREAR_JOB con archivo inexistente)
     RESPUESTA_OK = 0xFFFF, //!< Respuesta OK genérica, sin payload (valor fijo por compatibilidad)
 } t_cod_op;
