@@ -29,7 +29,7 @@ static void dormir_ms(int ms) {
 /**
  * Timer RR (detached, uno por despacho). Duerme el quantum y manda INT_QUANTUM
  * sólo si ese Core sigue ejecutando el MISMO despacho; si el Job ya salió (EXIT,
- * desalojo o desconexión) es un timer viejo y no hace nada. Nadie lo joinea.
+ * bloqueo, desalojo o desconexión) es un timer viejo y no hace nada. Nadie lo joinea.
  */
 static void* timer_quantum(void* arg) {
     t_timer_args* a = arg;
@@ -61,7 +61,7 @@ static void lanzar_timer(t_core_conectado* core, uint32_t jid, uint32_t nro_desp
 /** Un despacho: Core libre + Job de READY -> EXEC -> PCB_DISPATCH (+ timer si RR). */
 static void despachar(void) {
     t_despacho despacho;
-    t_core_conectado* core = core_asignar_job(pcb_pop_ready, &despacho);
+    t_core_conectado* core = core_asignar_job(pcb_pop_ready_segun_algoritmo, &despacho);
     if (core == NULL) {
         log_error(logger, "Había un token en READY pero la cola estaba vacía");
         return;
@@ -69,6 +69,10 @@ static void despachar(void) {
 
     // Con core->mutex_envio tomado: el log sale antes de que el Core pueda
     // responder, así el orden READY -> EXEC -> ... del log es siempre el real.
+    if (strcmp(config->algoritmo, "HRRN") == 0) {
+        log_info(logger, "## (%u) - Prioridad HRRN calculada: %.2f - Estimación próxima ráfaga: %.2f",
+                 despacho.jid, despacho.prioridad_hrrn, despacho.estimacion_rafaga);
+    }
     log_cambio_estado(despacho.jid, READY, EXEC);
     int r = enviar_pcb_dispatch(core->fd, despacho.jid, &despacho.contexto, despacho.path_script);
     pthread_mutex_unlock(&core->mutex_envio);
