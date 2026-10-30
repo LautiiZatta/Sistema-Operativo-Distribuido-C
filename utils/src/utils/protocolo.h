@@ -1,4 +1,4 @@
-#ifndef UTILS_PROTOCOLO_H_
+﻿#ifndef UTILS_PROTOCOLO_H_
 #define UTILS_PROTOCOLO_H_
 
 #include <utils/serializacion.h>
@@ -8,6 +8,7 @@
  * @brief Semántica de mensajes del TP: identidades de módulo, códigos de
  *        operación y handshake inicial de identificación (CC1).
  *        Extendido para CC2: Planificador <-> Core (dispatch, syscalls, interrupciones).
+ *        Extendido para CC3: Memoria dinámica, paginación bajo demanda y servicios I/O.
  */
 
 /**
@@ -32,9 +33,9 @@ typedef enum {
 
     // CC2: Planificador <-> Core
     PCB_DISPATCH,        //!< Planif -> Core: { uint32 jid, t_contexto ctx, string path_script }
-    CTX_UPDATE,          //!< Core -> Planif: { uint32 jid, t_contexto ctx, uint8 motivo }
-    SYS_INIT_JOB,        //!< Core -> Planif: { string path_script }
-    SYS_EXIT,            //!< Core -> Planif: { uint32 jid, t_contexto ctx }
+    CTX_UPDATE,          //!< Core -> Planif: { uint32 jid, t_contexto ctx, uint8 motivo [, uint32 nro_pagina si MOTIVO_PAGE_FAULT] }
+    SYS_INIT_JOB,        //!< Core -> Planif: { string path_script } -> RESPUESTA_OK
+    SYS_EXIT,            //!< Core -> Planif: { uint32 jid, t_contexto ctx } -> RESPUESTA_OK
     INT_QUANTUM,         //!< Planif -> Core: { uint32 jid }
 
     // CC2: Core <-> Placa (Fetch)
@@ -45,8 +46,28 @@ typedef enum {
     CREAR_JOB,           //!< Planif -> Placa: { uint32 jid, string path_script } -> RESPUESTA_OK | RESPUESTA_ERROR
     FINALIZAR_JOB,       //!< Planif -> Placa: { uint32 jid } -> RESPUESTA_OK
 
-    RESPUESTA_ERROR = 0xFFFE, //!< Respuesta de error genérica, sin payload (ej.: CREAR_JOB con archivo inexistente)
-    RESPUESTA_OK = 0xFFFF, //!< Respuesta OK genérica, sin payload (valor fijo por compatibilidad)
+    // CC3: Core <-> Planificador (Syscalls de Memoria y Servicios Bloqueantes)
+    SYS_ALLOC,           //!< Core -> Planif: { uint32 jid, uint32 tamanio } -> RESPUESTA_ALLOC | RESPUESTA_ERROR
+    RESPUESTA_ALLOC,     //!< Planif/Placa -> Core/Planif: { uint32 direccion_logica }
+    SYS_FREE,            //!< Core -> Planif: { uint32 jid, uint32 direccion_logica } -> RESPUESTA_OK
+    SYS_LOAD_BATCH,      //!< Core -> Planif: { uint32 jid, t_contexto ctx, string nombre_archivo, uint32 tamanio_total, uint32 cant_rangos, [uint32 dir_fisica, uint32 tamanio]... }
+    SYS_LABEL,           //!< Core -> Planif: { uint32 jid, t_contexto ctx, uint32 tamanio_total, uint32 cant_rangos, [uint32 dir_fisica, uint32 tamanio]... }
+    SYS_REPORT,          //!< Core -> Planif: { uint32 jid, t_contexto ctx, uint32 tamanio_total, uint32 cant_rangos, [uint32 dir_fisica, uint32 tamanio]... }
+
+    // CC3: Planificador/Core <-> Placa (Memoria de Usuario y Paginación)
+    RESERVAR_MEMORIA,    //!< Planif -> Placa: { uint32 jid, uint32 tamanio } -> RESPUESTA_ALLOC | RESPUESTA_ERROR
+    LIBERAR_MEMORIA,     //!< Planif -> Placa: { uint32 jid, uint32 direccion_logica } -> RESPUESTA_OK
+    OBTENER_MARCO,       //!< Core -> Placa: { uint32 jid, uint32 nro_pagina } -> RESPUESTA_MARCO | RESPUESTA_PAGE_FAULT
+    RESPUESTA_MARCO,     //!< Placa -> Core: { uint32 nro_marco }
+    RESPUESTA_PAGE_FAULT,//!< Placa -> Core: sin payload
+    CARGAR_PAGINA,       //!< Planif -> Placa: { uint32 jid, uint32 nro_pagina } -> RESPUESTA_OK
+    LEER_MEMORIA,        //!< Core/Planif -> Placa: { uint32 jid, uint32 dir_fisica, uint32 tamanio } -> RESPUESTA_LECTURA
+    RESPUESTA_LECTURA,   //!< Placa -> Core/Planif: { uint32 tamanio, void* bytes }
+    ESCRIBIR_MEMORIA,    //!< Core/Planif -> Placa: { uint32 jid, uint32 dir_fisica, uint32 tamanio, void* bytes } -> RESPUESTA_OK
+    DESLOCKEAR_PAGINAS,  //!< Core/Planif -> Placa: { uint32 jid } -> RESPUESTA_OK
+
+    RESPUESTA_ERROR = 0xFFFE, //!< Respuesta de error genérica, sin payload (ej.: CREAR_JOB con archivo inexistente o ALLOC sin espacio en Offload)
+    RESPUESTA_OK = 0xFFFF,    //!< Respuesta OK genérica, sin payload (valor fijo por compatibilidad)
 } t_cod_op;
 
 /**
@@ -70,6 +91,15 @@ typedef struct {
     uint32_t AX, BX, CX, DX;
     uint32_t E1, E2, E3;
 } t_contexto;
+
+/**
+ * @struct t_rango_fisico
+ * @brief Par [dirección física, tamaño] resultante de traducir una página en la MMU.
+ */
+typedef struct {
+    uint32_t dir_fisica;
+    uint32_t tamanio;
+} t_rango_fisico;
 
 /**
  * @struct t_handshake
@@ -105,13 +135,23 @@ void handshake_destruir(t_handshake* handshake);
  */
 int responder_handshake_ok(int fd);
 
-// ------------------------- Serialización t_contexto -------------------------
+// ------------------------- Serialización t_contexto y rangos -------------------------
 
 /** Agrega un t_contexto al paquete (orden fijo: PC, P0-P5, AX-DX, E1-E3). */
 void paquete_agregar_contexto(t_paquete* paquete, t_contexto* ctx);
 
 /** Lee un t_contexto del buffer (caller debe haber allocado la struct). */
 void buffer_leer_contexto(t_buffer* buffer, t_contexto* ctx);
+
+/** Agrega un arreglo de t_rango_fisico al paquete: { uint32 cant_rangos, [dir_fisica, tamanio]... }. */
+void paquete_agregar_rangos(t_paquete* paquete, uint32_t cant_rangos, t_rango_fisico* rangos);
+
+/**
+ * @brief Lee un arreglo de t_rango_fisico del buffer.
+ * @param cant_rangos_out Se setea a la cantidad de rangos leídos.
+ * @return Arreglo recién malloc'eado (el caller hace free), o NULL si cant_rangos == 0.
+ */
+t_rango_fisico* buffer_leer_rangos(t_buffer* buffer, uint32_t* cant_rangos_out);
 
 // ------------------------- Helpers envío/recv CC2 -------------------------
 
@@ -123,6 +163,9 @@ int enviar_int_quantum(int fd, uint32_t jid);
 
 /** Envía respuesta OK genérica (paquete vacío con cod_op = RESPUESTA_OK). Retorna 0 si OK. */
 int enviar_respuesta_ok(int fd);
+
+/** Envía respuesta ERROR genérica (paquete vacío con cod_op = RESPUESTA_ERROR). Retorna 0 si OK. */
+int enviar_respuesta_error(int fd);
 
 /**
  * @brief Espera la respuesta a un pedido (request/response).
@@ -145,7 +188,7 @@ int recibir_pcb_dispatch(int fd, uint32_t* jid, t_contexto* ctx, char** path_scr
 /** Recibe INT_QUANTUM: lee { jid }. Retorna 0 si OK, -1 si error. */
 int recibir_int_quantum(int fd, uint32_t* jid);
 
-// ------------------------- Helpers lado Core (CC2) -------------------------
+// ------------------------- Helpers lado Core (CC2 y CC3) -------------------------
 
 /**
  * @brief Envía OBTENER_INSTRUCCION: { jid, pc }. La Placa ya asoció el archivo
@@ -169,7 +212,25 @@ int enviar_sys_exit(int fd, uint32_t jid, t_contexto* ctx);
 /** Envía CTX_UPDATE: { jid, contexto, uint8 motivo }. Retorna 0 si OK. */
 int enviar_ctx_update(int fd, uint32_t jid, t_contexto* ctx, t_motivo_interrupcion motivo);
 
-// ------------------------- Helpers Planificador -> Placa (CC2) -------------------------
+/** Envía CTX_UPDATE por Page Fault: { jid, contexto, uint8 MOTIVO_PAGE_FAULT, uint32 nro_pagina }. Retorna 0 si OK. */
+int enviar_ctx_update_pf(int fd, uint32_t jid, t_contexto* ctx, uint32_t nro_pagina);
+
+/** Envía SYS_ALLOC: { jid, tamanio }. Retorna 0 si OK. */
+int enviar_sys_alloc(int fd, uint32_t jid, uint32_t tamanio);
+
+/** Envía SYS_FREE: { jid, direccion_logica }. Retorna 0 si OK. */
+int enviar_sys_free(int fd, uint32_t jid, uint32_t direccion_logica);
+
+/** Envía SYS_LOAD_BATCH: { jid, ctx, nombre_archivo, tamanio_total, cant_rangos, rangos }. Retorna 0 si OK. */
+int enviar_sys_load_batch(int fd, uint32_t jid, t_contexto* ctx, char* nombre_archivo, uint32_t tamanio_total, uint32_t cant_rangos, t_rango_fisico* rangos);
+
+/** Envía SYS_LABEL: { jid, ctx, tamanio_total, cant_rangos, rangos }. Retorna 0 si OK. */
+int enviar_sys_label(int fd, uint32_t jid, t_contexto* ctx, uint32_t tamanio_total, uint32_t cant_rangos, t_rango_fisico* rangos);
+
+/** Envía SYS_REPORT: { jid, ctx, tamanio_total, cant_rangos, rangos }. Retorna 0 si OK. */
+int enviar_sys_report(int fd, uint32_t jid, t_contexto* ctx, uint32_t tamanio_total, uint32_t cant_rangos, t_rango_fisico* rangos);
+
+// ------------------------- Helpers Planificador <-> Placa (CC2 y CC3) -------------------------
 
 /**
  * @brief Envía CREAR_JOB: { jid, path_script }. La Placa asocia el archivo al JID
@@ -180,5 +241,40 @@ int enviar_crear_job(int fd, uint32_t jid, char* path_script);
 
 /** Envía FINALIZAR_JOB: { jid }. El caller espera recibir_respuesta_ok(). Retorna 0 si OK. */
 int enviar_finalizar_job(int fd, uint32_t jid);
+
+/** Envía RESERVAR_MEMORIA: { jid, tamanio }. Retorna 0 si OK. */
+int enviar_reservar_memoria(int fd, uint32_t jid, uint32_t tamanio);
+
+/** Envía RESPUESTA_ALLOC: { direccion_logica }. Retorna 0 si OK. */
+int enviar_respuesta_alloc(int fd, uint32_t direccion_logica);
+
+/**
+ * @brief Recibe respuesta de RESERVAR_MEMORIA / SYS_ALLOC.
+ * @param direccion_logica_out Se setea a la dirección lógica si llegó RESPUESTA_ALLOC.
+ * @return 0 si llegó RESPUESTA_ALLOC, -2 si llegó RESPUESTA_ERROR (sin espacio en Offload),
+ *         -1 ante desconexión/error de red u otro opcode.
+ */
+int recibir_respuesta_alloc(int fd, uint32_t* direccion_logica_out);
+
+/** Envía LIBERAR_MEMORIA: { jid, direccion_logica }. Retorna 0 si OK. */
+int enviar_liberar_memoria(int fd, uint32_t jid, uint32_t direccion_logica);
+
+/** Envía CARGAR_PAGINA: { jid, nro_pagina }. Retorna 0 si OK. */
+int enviar_cargar_pagina(int fd, uint32_t jid, uint32_t nro_pagina);
+
+/** Envía ESCRIBIR_MEMORIA: { jid, dir_fisica, tamanio, bytes }. Retorna 0 si OK. */
+int enviar_escribir_memoria(int fd, uint32_t jid, uint32_t dir_fisica, uint32_t tamanio, const void* bytes);
+
+/** Envía LEER_MEMORIA: { jid, dir_fisica, tamanio }. Retorna 0 si OK. */
+int enviar_leer_memoria(int fd, uint32_t jid, uint32_t dir_fisica, uint32_t tamanio);
+
+/**
+ * @brief Recibe RESPUESTA_LECTURA: { uint32 tamanio, void* bytes } y copia en `destino`.
+ * @return 0 si llegó RESPUESTA_LECTURA con `tamanio == tamanio_esperado`, -1 en caso contrario.
+ */
+int recibir_respuesta_lectura(int fd, void* destino, uint32_t tamanio_esperado);
+
+/** Envía DESLOCKEAR_PAGINAS: { jid }. Retorna 0 si OK. */
+int enviar_deslockear_paginas(int fd, uint32_t jid);
 
 #endif /* UTILS_PROTOCOLO_H_ */

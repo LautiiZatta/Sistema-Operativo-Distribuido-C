@@ -71,7 +71,7 @@ int responder_handshake_ok(int fd) {
     return enviado;
 }
 
-// ------------------------- Serialización t_contexto -------------------------
+// ------------------------- Serialización t_contexto y rangos -------------------------
 
 void paquete_agregar_contexto(t_paquete* paquete, t_contexto* ctx) {
     if (ctx == NULL) {
@@ -113,6 +113,28 @@ void buffer_leer_contexto(t_buffer* buffer, t_contexto* ctx) {
     ctx->E3 = buffer_leer_uint32(buffer);
 }
 
+void paquete_agregar_rangos(t_paquete* paquete, uint32_t cant_rangos, t_rango_fisico* rangos) {
+    paquete_agregar_uint32(paquete, cant_rangos);
+    for (uint32_t i = 0; i < cant_rangos; i++) {
+        paquete_agregar_uint32(paquete, rangos[i].dir_fisica);
+        paquete_agregar_uint32(paquete, rangos[i].tamanio);
+    }
+}
+
+t_rango_fisico* buffer_leer_rangos(t_buffer* buffer, uint32_t* cant_rangos_out) {
+    uint32_t cant = buffer_leer_uint32(buffer);
+    *cant_rangos_out = cant;
+    if (cant == 0) {
+        return NULL;
+    }
+    t_rango_fisico* rangos = malloc(cant * sizeof(t_rango_fisico));
+    for (uint32_t i = 0; i < cant; i++) {
+        rangos[i].dir_fisica = buffer_leer_uint32(buffer);
+        rangos[i].tamanio = buffer_leer_uint32(buffer);
+    }
+    return rangos;
+}
+
 // ------------------------- Helpers envío/recv CC2 -------------------------
 
 int enviar_pcb_dispatch(int fd, uint32_t jid, t_contexto* ctx, char* path_script) {
@@ -135,6 +157,13 @@ int enviar_int_quantum(int fd, uint32_t jid) {
 
 int enviar_respuesta_ok(int fd) {
     t_paquete* paquete = paquete_crear(RESPUESTA_OK);
+    int r = paquete_enviar(paquete, fd);
+    paquete_destruir(paquete);
+    return r;
+}
+
+int enviar_respuesta_error(int fd) {
+    t_paquete* paquete = paquete_crear(RESPUESTA_ERROR);
     int r = paquete_enviar(paquete, fd);
     paquete_destruir(paquete);
     return r;
@@ -225,7 +254,7 @@ int recibir_int_quantum(int fd, uint32_t* jid) {
     return 0;
 }
 
-// ------------------------- Helpers lado Core (CC2) -------------------------
+// ------------------------- Helpers lado Core (CC2 y CC3) -------------------------
 
 int enviar_obtener_instruccion(int fd, uint32_t jid, uint32_t pc) {
     t_paquete* paquete = paquete_crear(OBTENER_INSTRUCCION);
@@ -277,7 +306,73 @@ int enviar_ctx_update(int fd, uint32_t jid, t_contexto* ctx, t_motivo_interrupci
     return r;
 }
 
-// ------------------------- Helpers Planificador -> Placa (CC2) -------------------------
+int enviar_ctx_update_pf(int fd, uint32_t jid, t_contexto* ctx, uint32_t nro_pagina) {
+    t_paquete* paquete = paquete_crear(CTX_UPDATE);
+    paquete_agregar_uint32(paquete, jid);
+    paquete_agregar_contexto(paquete, ctx);
+    paquete_agregar_uint8(paquete, (uint8_t) MOTIVO_PAGE_FAULT);
+    paquete_agregar_uint32(paquete, nro_pagina);
+    int r = paquete_enviar(paquete, fd);
+    paquete_destruir(paquete);
+    return r;
+}
+
+int enviar_sys_alloc(int fd, uint32_t jid, uint32_t tamanio) {
+    t_paquete* paquete = paquete_crear(SYS_ALLOC);
+    paquete_agregar_uint32(paquete, jid);
+    paquete_agregar_uint32(paquete, tamanio);
+    int r = paquete_enviar(paquete, fd);
+    paquete_destruir(paquete);
+    return r;
+}
+
+int enviar_sys_free(int fd, uint32_t jid, uint32_t direccion_logica) {
+    t_paquete* paquete = paquete_crear(SYS_FREE);
+    paquete_agregar_uint32(paquete, jid);
+    paquete_agregar_uint32(paquete, direccion_logica);
+    int r = paquete_enviar(paquete, fd);
+    paquete_destruir(paquete);
+    return r;
+}
+
+int enviar_sys_load_batch(int fd, uint32_t jid, t_contexto* ctx, char* nombre_archivo,
+                          uint32_t tamanio_total, uint32_t cant_rangos, t_rango_fisico* rangos) {
+    t_paquete* paquete = paquete_crear(SYS_LOAD_BATCH);
+    paquete_agregar_uint32(paquete, jid);
+    paquete_agregar_contexto(paquete, ctx);
+    paquete_agregar_string(paquete, nombre_archivo != NULL ? nombre_archivo : "");
+    paquete_agregar_uint32(paquete, tamanio_total);
+    paquete_agregar_rangos(paquete, cant_rangos, rangos);
+    int r = paquete_enviar(paquete, fd);
+    paquete_destruir(paquete);
+    return r;
+}
+
+int enviar_sys_label(int fd, uint32_t jid, t_contexto* ctx, uint32_t tamanio_total,
+                     uint32_t cant_rangos, t_rango_fisico* rangos) {
+    t_paquete* paquete = paquete_crear(SYS_LABEL);
+    paquete_agregar_uint32(paquete, jid);
+    paquete_agregar_contexto(paquete, ctx);
+    paquete_agregar_uint32(paquete, tamanio_total);
+    paquete_agregar_rangos(paquete, cant_rangos, rangos);
+    int r = paquete_enviar(paquete, fd);
+    paquete_destruir(paquete);
+    return r;
+}
+
+int enviar_sys_report(int fd, uint32_t jid, t_contexto* ctx, uint32_t tamanio_total,
+                      uint32_t cant_rangos, t_rango_fisico* rangos) {
+    t_paquete* paquete = paquete_crear(SYS_REPORT);
+    paquete_agregar_uint32(paquete, jid);
+    paquete_agregar_contexto(paquete, ctx);
+    paquete_agregar_uint32(paquete, tamanio_total);
+    paquete_agregar_rangos(paquete, cant_rangos, rangos);
+    int r = paquete_enviar(paquete, fd);
+    paquete_destruir(paquete);
+    return r;
+}
+
+// ------------------------- Helpers Planificador <-> Placa (CC2 y CC3) -------------------------
 
 int enviar_crear_job(int fd, uint32_t jid, char* path_script) {
     t_paquete* paquete = paquete_crear(CREAR_JOB);
@@ -290,6 +385,109 @@ int enviar_crear_job(int fd, uint32_t jid, char* path_script) {
 
 int enviar_finalizar_job(int fd, uint32_t jid) {
     t_paquete* paquete = paquete_crear(FINALIZAR_JOB);
+    paquete_agregar_uint32(paquete, jid);
+    int r = paquete_enviar(paquete, fd);
+    paquete_destruir(paquete);
+    return r;
+}
+
+int enviar_reservar_memoria(int fd, uint32_t jid, uint32_t tamanio) {
+    t_paquete* paquete = paquete_crear(RESERVAR_MEMORIA);
+    paquete_agregar_uint32(paquete, jid);
+    paquete_agregar_uint32(paquete, tamanio);
+    int r = paquete_enviar(paquete, fd);
+    paquete_destruir(paquete);
+    return r;
+}
+
+int enviar_respuesta_alloc(int fd, uint32_t direccion_logica) {
+    t_paquete* paquete = paquete_crear(RESPUESTA_ALLOC);
+    paquete_agregar_uint32(paquete, direccion_logica);
+    int r = paquete_enviar(paquete, fd);
+    paquete_destruir(paquete);
+    return r;
+}
+
+int recibir_respuesta_alloc(int fd, uint32_t* direccion_logica_out) {
+    t_paquete* paquete = NULL;
+    if (paquete_recibir(fd, &paquete) != RECEPCION_OK) {
+        return -1;
+    }
+    int resultado = -1;
+    if (paquete->codigo_operacion == RESPUESTA_ALLOC) {
+        *direccion_logica_out = buffer_leer_uint32(paquete->buffer);
+        resultado = 0;
+    } else if (paquete->codigo_operacion == RESPUESTA_ERROR) {
+        resultado = -2;
+    }
+    paquete_destruir(paquete);
+    return resultado;
+}
+
+int enviar_liberar_memoria(int fd, uint32_t jid, uint32_t direccion_logica) {
+    t_paquete* paquete = paquete_crear(LIBERAR_MEMORIA);
+    paquete_agregar_uint32(paquete, jid);
+    paquete_agregar_uint32(paquete, direccion_logica);
+    int r = paquete_enviar(paquete, fd);
+    paquete_destruir(paquete);
+    return r;
+}
+
+int enviar_cargar_pagina(int fd, uint32_t jid, uint32_t nro_pagina) {
+    t_paquete* paquete = paquete_crear(CARGAR_PAGINA);
+    paquete_agregar_uint32(paquete, jid);
+    paquete_agregar_uint32(paquete, nro_pagina);
+    int r = paquete_enviar(paquete, fd);
+    paquete_destruir(paquete);
+    return r;
+}
+
+int enviar_escribir_memoria(int fd, uint32_t jid, uint32_t dir_fisica, uint32_t tamanio, const void* bytes) {
+    t_paquete* paquete = paquete_crear(ESCRIBIR_MEMORIA);
+    paquete_agregar_uint32(paquete, jid);
+    paquete_agregar_uint32(paquete, dir_fisica);
+    paquete_agregar_uint32(paquete, tamanio);
+    if (tamanio > 0 && bytes != NULL) {
+        paquete_agregar(paquete, (void*) bytes, tamanio);
+    }
+    int r = paquete_enviar(paquete, fd);
+    paquete_destruir(paquete);
+    return r;
+}
+
+int enviar_leer_memoria(int fd, uint32_t jid, uint32_t dir_fisica, uint32_t tamanio) {
+    t_paquete* paquete = paquete_crear(LEER_MEMORIA);
+    paquete_agregar_uint32(paquete, jid);
+    paquete_agregar_uint32(paquete, dir_fisica);
+    paquete_agregar_uint32(paquete, tamanio);
+    int r = paquete_enviar(paquete, fd);
+    paquete_destruir(paquete);
+    return r;
+}
+
+int recibir_respuesta_lectura(int fd, void* destino, uint32_t tamanio_esperado) {
+    t_paquete* paquete = NULL;
+    if (paquete_recibir(fd, &paquete) != RECEPCION_OK) {
+        return -1;
+    }
+    if (paquete->codigo_operacion != RESPUESTA_LECTURA) {
+        paquete_destruir(paquete);
+        return -1;
+    }
+    uint32_t tam = buffer_leer_uint32(paquete->buffer);
+    if (tam != tamanio_esperado) {
+        paquete_destruir(paquete);
+        return -1;
+    }
+    if (tam > 0 && destino != NULL) {
+        buffer_leer(paquete->buffer, destino, tam);
+    }
+    paquete_destruir(paquete);
+    return 0;
+}
+
+int enviar_deslockear_paginas(int fd, uint32_t jid) {
+    t_paquete* paquete = paquete_crear(DESLOCKEAR_PAGINAS);
     paquete_agregar_uint32(paquete, jid);
     int r = paquete_enviar(paquete, fd);
     paquete_destruir(paquete);
