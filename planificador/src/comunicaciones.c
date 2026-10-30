@@ -68,6 +68,92 @@ void placa_finalizar_job(uint32_t jid) {
     }
 }
 
+bool placa_reservar_memoria(uint32_t jid, uint32_t tamanio, uint32_t* direccion_logica_out) {
+    pthread_mutex_lock(&mutex_placa);
+    int r = enviar_reservar_memoria(fd_placa, jid, tamanio);
+    if (r == 0) {
+        r = recibir_respuesta_alloc(fd_placa, direccion_logica_out);
+    }
+    pthread_mutex_unlock(&mutex_placa);
+
+    if (r == -2) {
+        log_warning(logger, "La Placa rechazó RESERVAR_MEMORIA del JID %u (%u bytes): sin espacio en Offload", jid, tamanio);
+    } else if (r != 0) {
+        log_error(logger, "Fallo en RESERVAR_MEMORIA del JID %u (%u bytes)", jid, tamanio);
+    }
+    return r == 0;
+}
+
+bool placa_liberar_memoria(uint32_t jid, uint32_t direccion_logica) {
+    pthread_mutex_lock(&mutex_placa);
+    int r = enviar_liberar_memoria(fd_placa, jid, direccion_logica);
+    if (r == 0) {
+        r = recibir_respuesta_ok(fd_placa);
+    }
+    pthread_mutex_unlock(&mutex_placa);
+
+    if (r != 0) {
+        log_error(logger, "La Placa no confirmó LIBERAR_MEMORIA del JID %u (dir %u)", jid, direccion_logica);
+    }
+    return r == 0;
+}
+
+bool placa_cargar_pagina(uint32_t jid, uint32_t nro_pagina) {
+    pthread_mutex_lock(&mutex_placa);
+    int r = enviar_cargar_pagina(fd_placa, jid, nro_pagina);
+    if (r == 0) {
+        r = recibir_respuesta_ok(fd_placa);
+    }
+    pthread_mutex_unlock(&mutex_placa);
+
+    if (r != 0) {
+        log_error(logger, "La Placa no confirmó CARGAR_PAGINA del JID %u (página %u)", jid, nro_pagina);
+    }
+    return r == 0;
+}
+
+bool placa_escribir_memoria(uint32_t jid, uint32_t dir_fisica, uint32_t tamanio, const void* bytes) {
+    pthread_mutex_lock(&mutex_placa);
+    int r = enviar_escribir_memoria(fd_placa, jid, dir_fisica, tamanio, bytes);
+    if (r == 0) {
+        r = recibir_respuesta_ok(fd_placa);
+    }
+    pthread_mutex_unlock(&mutex_placa);
+
+    if (r != 0) {
+        log_error(logger, "La Placa no confirmó ESCRIBIR_MEMORIA del JID %u (DF %u, tam %u)", jid, dir_fisica, tamanio);
+    }
+    return r == 0;
+}
+
+bool placa_leer_memoria(uint32_t jid, uint32_t dir_fisica, uint32_t tamanio, void* destino) {
+    pthread_mutex_lock(&mutex_placa);
+    int r = enviar_leer_memoria(fd_placa, jid, dir_fisica, tamanio);
+    if (r == 0) {
+        r = recibir_respuesta_lectura(fd_placa, destino, tamanio);
+    }
+    pthread_mutex_unlock(&mutex_placa);
+
+    if (r != 0) {
+        log_error(logger, "La Placa falló en LEER_MEMORIA del JID %u (DF %u, tam %u)", jid, dir_fisica, tamanio);
+    }
+    return r == 0;
+}
+
+bool placa_deslockear_paginas(uint32_t jid) {
+    pthread_mutex_lock(&mutex_placa);
+    int r = enviar_deslockear_paginas(fd_placa, jid);
+    if (r == 0) {
+        r = recibir_respuesta_ok(fd_placa);
+    }
+    pthread_mutex_unlock(&mutex_placa);
+
+    if (r != 0) {
+        log_error(logger, "La Placa no confirmó DESLOCKEAR_PAGINAS del JID %u", jid);
+    }
+    return r == 0;
+}
+
 void cerrar_conexiones(void) {
     cerrar_conexion(fd_placa);
     cerrar_conexion(fd_storage);
