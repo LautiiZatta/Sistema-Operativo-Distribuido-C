@@ -53,12 +53,59 @@ static void atender_paquete(t_core_conectado* core, t_paquete* paquete) {
         handle_sys_exit(core, jid, &ctx);
         break;
     }
+    case SYS_ALLOC: {
+        uint32_t jid = buffer_leer_uint32(paquete->buffer);
+        uint32_t tamanio = buffer_leer_uint32(paquete->buffer);
+        handle_sys_alloc(core, jid, tamanio);
+        break;
+    }
+    case SYS_FREE: {
+        uint32_t jid = buffer_leer_uint32(paquete->buffer);
+        uint32_t direccion_logica = buffer_leer_uint32(paquete->buffer);
+        handle_sys_free(core, jid, direccion_logica);
+        break;
+    }
+    case SYS_LOAD_BATCH: {
+        uint32_t jid = buffer_leer_uint32(paquete->buffer);
+        t_contexto ctx;
+        buffer_leer_contexto(paquete->buffer, &ctx);
+        char* nombre_archivo = buffer_leer_string(paquete->buffer);
+        uint32_t tamanio_total = buffer_leer_uint32(paquete->buffer);
+        uint32_t cant_rangos = 0;
+        t_rango_fisico* rangos = buffer_leer_rangos(paquete->buffer, &cant_rangos);
+        handle_sys_load_batch(core, jid, &ctx, nombre_archivo, tamanio_total, cant_rangos, rangos);
+        break;
+    }
+    case SYS_LABEL: {
+        uint32_t jid = buffer_leer_uint32(paquete->buffer);
+        t_contexto ctx;
+        buffer_leer_contexto(paquete->buffer, &ctx);
+        uint32_t tamanio_total = buffer_leer_uint32(paquete->buffer);
+        uint32_t cant_rangos = 0;
+        t_rango_fisico* rangos = buffer_leer_rangos(paquete->buffer, &cant_rangos);
+        handle_sys_label(core, jid, &ctx, tamanio_total, cant_rangos, rangos);
+        break;
+    }
+    case SYS_REPORT: {
+        uint32_t jid = buffer_leer_uint32(paquete->buffer);
+        t_contexto ctx;
+        buffer_leer_contexto(paquete->buffer, &ctx);
+        uint32_t tamanio_total = buffer_leer_uint32(paquete->buffer);
+        uint32_t cant_rangos = 0;
+        t_rango_fisico* rangos = buffer_leer_rangos(paquete->buffer, &cant_rangos);
+        handle_sys_report(core, jid, &ctx, tamanio_total, cant_rangos, rangos);
+        break;
+    }
     case CTX_UPDATE: {
         uint32_t jid = buffer_leer_uint32(paquete->buffer);
         t_contexto ctx;
         buffer_leer_contexto(paquete->buffer, &ctx);
         uint8_t motivo = buffer_leer_uint8(paquete->buffer);
-        handle_ctx_update(core, jid, &ctx, motivo);
+        uint32_t nro_pagina = 0;
+        if (motivo == MOTIVO_PAGE_FAULT) {
+            nro_pagina = buffer_leer_uint32(paquete->buffer);
+        }
+        handle_ctx_update(core, jid, &ctx, motivo, nro_pagina);
         break;
     }
     default:

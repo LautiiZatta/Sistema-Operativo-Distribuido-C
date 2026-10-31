@@ -87,7 +87,7 @@ static void atender_reservar_memoria(int fd, t_buffer* buffer) {
 
     uint32_t direccion;
     if (memoria_asignar(jid, tamanio, &direccion)) {
-        responder_uint32(fd, DIRECCION_LOGICA, direccion);
+        responder_uint32(fd, RESPUESTA_ALLOC, direccion);
     } else {
         responder_vacio(fd, RESPUESTA_ERROR);
     }
@@ -106,10 +106,10 @@ static void atender_obtener_marco(int fd, t_buffer* buffer) {
     uint32_t marco;
     switch (memoria_obtener_marco(jid, pagina, &marco)) {
     case MARCO_OK:
-        responder_uint32(fd, MARCO, marco);
+        responder_uint32(fd, RESPUESTA_MARCO, marco);
         break;
     case MARCO_PAGE_FAULT:
-        responder_vacio(fd, PAGE_FAULT);
+        responder_vacio(fd, RESPUESTA_PAGE_FAULT);
         break;
     case MARCO_INVALIDO:
         log_warning(logger, "## JID: %u - Pidió el marco de la página %u, que no tiene asignada", jid, pagina);
@@ -131,7 +131,7 @@ static void atender_leer_memoria(int fd, t_buffer* buffer) {
 
     void* datos = malloc(tamanio > 0 ? tamanio : 1);
     if (memoria_leer(jid, direccion_fisica, tamanio, datos)) {
-        t_paquete* paquete = paquete_crear(DATOS);
+        t_paquete* paquete = paquete_crear(RESPUESTA_LECTURA);
         paquete_agregar_uint32(paquete, tamanio);
         paquete_agregar(paquete, datos, tamanio);
         paquete_enviar(paquete, fd);
