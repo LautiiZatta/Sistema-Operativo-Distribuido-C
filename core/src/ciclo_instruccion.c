@@ -1,46 +1,16 @@
 #include "ciclo_instruccion.h"
 #include "comunicaciones.h"
+#include "desalojo.h"
+#include "entrenamiento.h"
 #include "estado_core.h"
 #include "inicializar.h"
 #include "instrucciones.h"
+#include "syscalls.h"
 
 #include <utils/protocolo.h>
 
 #include <stdlib.h>
 #include <stdbool.h>
-
-/**
- * @enum t_resultado_ciclo
- * @brief Qué pasó con el Job después de un ciclo de instrucción.
- */
-typedef enum {
-    CICLO_CONTINUA,   //!< Sigue ejecutando el mismo Job.
-    CICLO_JOB_SALE,   //!< El Job dejó el Core (EXIT o interrupción).
-    CICLO_FATAL,      //!< Error de comunicación: el Core se detiene.
-} t_resultado_ciclo;
-
-/** Espera el RESPUESTA_OK de una syscall. false si el Core se detuvo mientras tanto. */
-static bool esperar_respuesta_syscall(void) {
-    sem_wait(&sem_respuesta_syscall);
-    return core_esta_activo();
-}
-
-/** Libera el slot, manda SYS_EXIT con el contexto tal cual y espera el OK. */
-static t_resultado_ciclo devolver_por_exit(uint32_t jid, t_contexto* ctx) {
-    job_liberar();
-    syscall_marcar_pendiente();
-    if (enviar_sys_exit(fd_planificador, jid, ctx) != 0) {
-        log_error(logger, "No se pudo enviar SYS_EXIT del JID %u", jid);
-        return CICLO_FATAL;
-    }
-    return esperar_respuesta_syscall() ? CICLO_JOB_SALE : CICLO_FATAL;
-}
-
-/** EXIT: PC++ (la instrucción terminó) y devuelve el Job con SYS_EXIT. */
-static t_resultado_ciclo ejecutar_exit(uint32_t jid, t_contexto* ctx) {
-    ctx->PC++;
-    return devolver_por_exit(jid, ctx);
-}
 
 /** Execute: devuelve el resultado y, por `pc_modificado`, si se omite el PC++. */
 static t_resultado_ciclo ejecutar(t_instruccion* instruccion, uint32_t jid, t_contexto* ctx,
@@ -51,27 +21,21 @@ static t_resultado_ciclo ejecutar(t_instruccion* instruccion, uint32_t jid, t_co
         *pc_modificado = instruccion_ejecutar_basica(instruccion, ctx);
         return CICLO_CONTINUA;
     }
+    if (syscall_es_soportada(instruccion->tipo)) {
+        return syscall_ejecutar(instruccion, jid, ctx);
+    }
 
     switch (instruccion->tipo) {
-    case INIT_JOB:
-        if (instruccion->cant_params < 1) {
-            log_error(logger, "JID %u - INIT_JOB sin archivo de instrucciones", jid);
-            return CICLO_FATAL;
-        }
-        syscall_marcar_pendiente();
-        if (enviar_sys_init_job(fd_planificador, instruccion->params[0]) != 0) {
-            log_error(logger, "No se pudo enviar SYS_INIT_JOB del JID %u", jid);
-            return CICLO_FATAL;
-        }
-        return esperar_respuesta_syscall() ? CICLO_CONTINUA : CICLO_FATAL;
-    case EXIT:
-        return ejecutar_exit(jid, ctx);
+    case FORWARD:
+    case BACKWARD:
+    case UPDATE:
+        return entrenamiento_ejecutar(instruccion, jid, ctx);
     case UNKNOWN:
         log_warning(logger, "JID %u - Instrucción desconocida '%s'. Se trata como NOOP.",
                     jid, instruccion->nombre);
         return CICLO_CONTINUA;
     default:
-        log_warning(logger, "JID %u - %s no está implementada en CC2. Se trata como NOOP.",
+        log_warning(logger, "JID %u - %s todavía no está implementada (Checkpoints, CP4). Se trata como NOOP.",
                     jid, instruccion->nombre);
         return CICLO_CONTINUA;
     }
@@ -95,7 +59,12 @@ static t_resultado_ciclo chequear_interrupcion(uint32_t jid, t_contexto* ctx) {
     return CICLO_JOB_SALE;
 }
 
-/** Un ciclo completo: Fetch -> Decode -> Execute -> PC++ -> Check Interrupt. */
+/**
+ * Un ciclo completo: Fetch -> Decode -> Execute -> PC++ -> Check Interrupt.
+ * Si el Job sale del Core en el Execute (EXIT, syscall bloqueante, Page Fault) no
+ * se hace ni PC++ acá ni Check Interrupt: el contexto ya se devolvió una vez y
+ * job_liberar() descartó cualquier INT_QUANTUM pendiente.
+ */
 static t_resultado_ciclo ejecutar_ciclo(uint32_t jid, t_contexto* ctx) {
     // Fetch
     log_info(logger, "## JID: %u - FETCH - Program Counter: %u", jid, ctx->PC);
@@ -107,7 +76,7 @@ static t_resultado_ciclo ejecutar_ciclo(uint32_t jid, t_contexto* ctx) {
         // PC fuera de rango: termina sólo este Job, el Core sigue atendiendo.
         log_warning(logger, "JID %u - No hay instrucción para el PC %u. Se finaliza el Job.", jid, ctx->PC);
         free(linea);
-        return devolver_por_exit(jid, ctx);
+        return desalojo_por_exit(jid, ctx);
     }
 
     // Decode

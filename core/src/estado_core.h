@@ -36,7 +36,17 @@ extern pthread_mutex_t mutex_job;
 extern pthread_mutex_t mutex_interrupcion;
 
 extern sem_t sem_dispatch;                //!< Receptor -> ciclo: llegó un Job.
-extern sem_t sem_respuesta_syscall;       //!< Receptor -> ciclo: llegó RESPUESTA_OK.
+extern sem_t sem_respuesta_syscall;       //!< Receptor -> ciclo: llegó la respuesta de la syscall.
+
+/**
+ * @struct t_respuesta_syscall
+ * @brief Respuesta del Planificador a una syscall no bloqueante, tal como la
+ *        dejó el receptor: RESPUESTA_OK, RESPUESTA_ALLOC{dl} o RESPUESTA_ERROR.
+ */
+typedef struct {
+    t_cod_op cod_op;
+    uint32_t valor;   //!< Dirección lógica si cod_op == RESPUESTA_ALLOC; 0 si no.
+} t_respuesta_syscall;
 
 void estado_core_inicializar(void);
 void estado_core_destruir(void);
@@ -45,17 +55,25 @@ void estado_core_destruir(void);
 bool core_esta_activo(void);
 
 /**
- * @brief El ciclo avisa que va a mandar una syscall y espera su RESPUESTA_OK.
- *        Se llama ANTES del send, así el OK nunca llega antes que la marca.
+ * @brief El ciclo avisa que va a mandar una syscall y espera su respuesta.
+ *        Se llama ANTES del send, así la respuesta nunca llega antes que la marca.
  */
 void syscall_marcar_pendiente(void);
 
 /**
- * @brief El receptor entrega un RESPUESTA_OK: si había una syscall pendiente la
- *        da por respondida y despierta al ciclo (sem_respuesta_syscall).
- * @return false si el OK no fue pedido (el caller lo descarta con WARNING).
+ * @brief El receptor entrega una respuesta (OK / ALLOC / ERROR): si había una
+ *        syscall pendiente la guarda y despierta al ciclo (sem_respuesta_syscall).
+ *
+ * Con RESPUESTA_ERROR el Planificador ya sacó al Job del Core (ej. ALLOC sin
+ * espacio -> lo finaliza y marca el Core libre), así que el slot se libera acá
+ * mismo, bajo mutex_job: si lo hiciera el ciclo después, un PCB_DISPATCH que llega
+ * detrás del ERROR encontraría el slot ocupado y se descartaría.
+ * @return false si la respuesta no fue pedida (el caller la descarta con WARNING).
  */
-bool syscall_entregar_respuesta(void);
+bool syscall_entregar_respuesta(t_cod_op cod_op, uint32_t valor);
+
+/** Última respuesta entregada por el receptor (leer después de sem_respuesta_syscall). */
+t_respuesta_syscall syscall_obtener_respuesta(void);
 
 /** Marca el fin del Core y despierta al ciclo (sem_dispatch y sem_respuesta_syscall). */
 void core_detener(void);

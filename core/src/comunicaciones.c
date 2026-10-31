@@ -100,6 +100,22 @@ static void recibir_interrupcion(t_paquete* paquete) {
     }
 }
 
+/**
+ * Respuesta a una syscall no bloqueante (INIT_JOB/EXIT/ALLOC/FREE). Se la deja al
+ * ciclo, que está bloqueado en sem_respuesta_syscall. Una INT_QUANTUM que llegue
+ * mientras tanto sólo marca el flag: el ciclo la ve en su Check Interrupt.
+ */
+static void recibir_respuesta_syscall(t_paquete* paquete) {
+    uint32_t valor = 0;
+    if (paquete->codigo_operacion == RESPUESTA_ALLOC) {
+        valor = buffer_leer_uint32(paquete->buffer);
+    }
+    if (!syscall_entregar_respuesta((t_cod_op) paquete->codigo_operacion, valor)) {
+        log_warning(logger, "Respuesta %u del Planificador sin syscall pendiente. Se descarta.",
+                    paquete->codigo_operacion);
+    }
+}
+
 void* hilo_receptor_planificador(void* arg) {
     (void) arg;
     bool activa = true;
@@ -115,9 +131,9 @@ void* hilo_receptor_planificador(void* arg) {
                 recibir_interrupcion(paquete);
                 break;
             case RESPUESTA_OK:
-                if (!syscall_entregar_respuesta()) {
-                    log_warning(logger, "RESPUESTA_OK sin syscall pendiente. Se descarta.");
-                }
+            case RESPUESTA_ALLOC:
+            case RESPUESTA_ERROR:
+                recibir_respuesta_syscall(paquete);
                 break;
             default:
                 log_warning(logger, "Código de operación inesperado del Planificador: %u",
