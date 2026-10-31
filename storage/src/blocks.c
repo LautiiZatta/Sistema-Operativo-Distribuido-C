@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include <string.h>
+#include <commons/string.h>
 
 static char* obtener_path_bloques(void) {
     return string_from_format("%s/bloques.dat", config->path_storage);
