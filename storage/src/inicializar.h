@@ -3,14 +3,15 @@
 
 #include <commons/log.h>
 
-/**
- * @struct t_config_storage
- * @brief Configuración del Storage para CC1. Los parámetros del filesystem
- *        (PATH_STORAGE, CANT_BLOQUES, TAM_BLOQUE, etc.) se agregan desde CC3/CC4.
- */
 typedef struct {
     char* puerto_escucha;
     char* log_level;
+    char* path_storage;
+    int cant_bloques;
+    int tam_bloque;
+    int bloques_directorio;
+    int retardo_acceso_bloque;
+    int retardo_commit;
 } t_config_storage;
 
 extern t_log* logger;

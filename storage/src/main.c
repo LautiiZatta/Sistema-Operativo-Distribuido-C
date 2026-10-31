@@ -3,6 +3,7 @@
 
 #include "inicializar.h"
 #include "comunicaciones.h"
+#include "blocks.h"
 
 int main(int argc, char* argv[]) {
     if (argc != 2) {
@@ -11,6 +12,7 @@ int main(int argc, char* argv[]) {
     }
 
     inicializar(argv[1]);
+    inicializar_storage_bloques();
 
     iniciar_servidor_storage();  // bloquea aceptando conexiones
 
