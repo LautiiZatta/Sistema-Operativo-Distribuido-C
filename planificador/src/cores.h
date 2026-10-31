@@ -18,8 +18,10 @@
 typedef struct {
     uint32_t jid;
     t_contexto contexto;
-    char* path_script;      //!< malloc; lo libera el caller.
+    char* path_script;          //!< malloc; lo libera el caller.
     uint32_t nro_despacho;
+    double prioridad_hrrn;      //!< RR calculado si el algoritmo es HRRN.
+    double estimacion_rafaga;   //!< Estimación de próxima ráfaga S_n en ms.
 } t_despacho;
 
 void cores_inicializar(void);
@@ -56,6 +58,13 @@ bool core_tomar_envio_si_vigente(t_core_conectado* core, uint32_t nro_despacho);
  */
 t_pcb* core_tomar_job(t_core_conectado* core, uint32_t jid);
 
+/**
+ * @brief Obtiene el PCB en ejecución de `core` si su JID coincide con `jid`,
+ *        SIN desvincularlo del Core (para syscalls no bloqueantes ALLOC y FREE).
+ * @return El PCB en ejecución o NULL si no coincide.
+ */
+t_pcb* core_obtener_job_en_ejecucion(t_core_conectado* core, uint32_t jid);
+
 /** Cuenta una syscall del Job en ejecución. false si el Core no tiene Job. */
 bool core_contar_syscall(t_core_conectado* core, uint32_t* jid);
 
@@ -64,5 +73,11 @@ void core_marcar_libre(t_core_conectado* core);
 
 /** Manda RESPUESTA_OK al Core bajo su mutex_envio. Retorna 0 si OK. */
 int core_enviar_ok(t_core_conectado* core);
+
+/** Manda RESPUESTA_ALLOC { direccion_logica } al Core bajo su mutex_envio. Retorna 0 si OK. */
+int core_enviar_alloc_ok(t_core_conectado* core, uint32_t direccion_logica);
+
+/** Manda RESPUESTA_ERROR al Core bajo su mutex_envio. Retorna 0 si OK. */
+int core_enviar_error(t_core_conectado* core);
 
 #endif /* PLANIFICADOR_CORES_H_ */

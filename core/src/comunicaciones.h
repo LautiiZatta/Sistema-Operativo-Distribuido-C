@@ -9,7 +9,7 @@
  *
  * CC2 (D-CC2-1): un hilo receptor es el ÚNICO lector de fd_planificador y
  * demultiplexa por opcode. El hilo de ciclo es el único que escribe en
- * fd_planificador y el único que usa fd_placa (Fetch).
+ * fd_planificador y el único que usa fd_placa (Fetch y, desde CC3, la MMU).
  */
 
 extern int fd_planificador;
@@ -24,7 +24,8 @@ void conectar_a_placa(void);
 /**
  * @brief Hilo receptor del Planificador (pasar a pthread_create).
  *        PCB_DISPATCH -> slot + sem_dispatch; INT_QUANTUM -> flag de interrupción;
- *        RESPUESTA_OK -> sem_respuesta_syscall (sólo si hay syscall pendiente);
+ *        RESPUESTA_OK/RESPUESTA_ALLOC/RESPUESTA_ERROR -> sem_respuesta_syscall
+ *        (sólo si hay syscall pendiente; con ERROR además libera el slot);
  *        desconexión/error -> core_detener().
  */
 void* hilo_receptor_planificador(void* arg);

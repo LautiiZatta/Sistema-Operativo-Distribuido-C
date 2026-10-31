@@ -92,6 +92,8 @@ t_core_conectado* core_asignar_job(t_pcb* (*sacar_de_ready)(void), t_despacho* d
     despacho->contexto = pcb->contexto;
     despacho->path_script = string_duplicate(pcb->path_script);
     despacho->nro_despacho = core->nro_despacho;
+    despacho->prioridad_hrrn = pcb->ultima_prioridad_hrrn;
+    despacho->estimacion_rafaga = pcb->estimacion_proxima_rafaga;
 
     pthread_mutex_lock(&core->mutex_envio);  // traspaso (orden 2)
     pthread_mutex_unlock(&mutex_cores);
@@ -120,6 +122,13 @@ t_pcb* core_tomar_job(t_core_conectado* core, uint32_t jid) {
     return job;
 }
 
+t_pcb* core_obtener_job_en_ejecucion(t_core_conectado* core, uint32_t jid) {
+    pthread_mutex_lock(&mutex_cores);
+    t_pcb* job = (core->job != NULL && core->job->jid == jid) ? core->job : NULL;
+    pthread_mutex_unlock(&mutex_cores);
+    return job;
+}
+
 bool core_contar_syscall(t_core_conectado* core, uint32_t* jid) {
     pthread_mutex_lock(&mutex_cores);
     bool tiene_job = core->job != NULL;
@@ -141,6 +150,20 @@ void core_marcar_libre(t_core_conectado* core) {
 int core_enviar_ok(t_core_conectado* core) {
     pthread_mutex_lock(&core->mutex_envio);
     int r = enviar_respuesta_ok(core->fd);
+    pthread_mutex_unlock(&core->mutex_envio);
+    return r;
+}
+
+int core_enviar_alloc_ok(t_core_conectado* core, uint32_t direccion_logica) {
+    pthread_mutex_lock(&core->mutex_envio);
+    int r = enviar_respuesta_alloc(core->fd, direccion_logica);
+    pthread_mutex_unlock(&core->mutex_envio);
+    return r;
+}
+
+int core_enviar_error(t_core_conectado* core) {
+    pthread_mutex_lock(&core->mutex_envio);
+    int r = enviar_respuesta_error(core->fd);
     pthread_mutex_unlock(&core->mutex_envio);
     return r;
 }
