@@ -3,7 +3,8 @@
 
 #include "inicializar.h"
 #include "comunicaciones.h"
-#include "blocks.h"
+#include "filesystem.h"
+#include "bitmap.h"
 
 int main(int argc, char* argv[]) {
     if (argc != 2) {
@@ -12,10 +13,11 @@ int main(int argc, char* argv[]) {
     }
 
     inicializar(argv[1]);
-    inicializar_storage_bloques();
+    inicializar_filesystem();
 
-    iniciar_servidor_storage();  // bloquea aceptando conexiones
-
+    iniciar_servidor_storage();  
+    finalizar_bitmap();
     finalizar();
+    
     return EXIT_SUCCESS;
 }
