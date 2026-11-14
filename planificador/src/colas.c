@@ -1,8 +1,11 @@
 #include "colas.h"
 
+#include <commons/collections/list.h>
 #include <commons/collections/queue.h>
 #include <pthread.h>
 #include <stdlib.h>
+#include <string.h>
+#include <time.h>
 
 sem_t sem_new;
 sem_t sem_ready;
@@ -61,6 +64,43 @@ t_pcb* pcb_pop_ready(void) {
     t_pcb* pcb = queue_pop(cola_ready);
     pthread_mutex_unlock(&mutex_ready);
     return pcb;
+}
+
+t_pcb* pcb_pop_ready_segun_algoritmo(void) {
+    if (config == NULL || strcmp(config->algoritmo, "HRRN") != 0) {
+        return pcb_pop_ready();
+    }
+
+    pthread_mutex_lock(&mutex_ready);
+    if (queue_is_empty(cola_ready)) {
+        pthread_mutex_unlock(&mutex_ready);
+        return NULL;
+    }
+
+    struct timespec ahora;
+    clock_gettime(CLOCK_MONOTONIC, &ahora);
+
+    int total = list_size(cola_ready->elements);
+    int mejor_idx = 0;
+    double mejor_rr = -1.0;
+
+    for (int i = 0; i < total; i++) {
+        t_pcb* candidato = list_get(cola_ready->elements, i);
+        double w = (double) diff_ms(candidato->ts_ingreso_estado, ahora);
+        double s = candidato->estimacion_proxima_rafaga > 0.0
+                       ? candidato->estimacion_proxima_rafaga
+                       : 1.0;
+        double rr = 1.0 + (w / s);
+        if (i == 0 || rr > mejor_rr) {
+            mejor_rr = rr;
+            mejor_idx = i;
+        }
+    }
+
+    t_pcb* elegido = list_remove(cola_ready->elements, mejor_idx);
+    elegido->ultima_prioridad_hrrn = mejor_rr;
+    pthread_mutex_unlock(&mutex_ready);
+    return elegido;
 }
 
 // ------------------------- JID Global -------------------------

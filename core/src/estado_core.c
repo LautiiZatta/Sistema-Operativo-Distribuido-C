@@ -12,6 +12,7 @@ sem_t sem_respuesta_syscall;
 
 static bool core_activo = true;                    // protegido por mutex_job
 static bool esperando_respuesta_syscall = false;   // protegido por mutex_job
+static t_respuesta_syscall respuesta_syscall;      // protegido por mutex_job
 
 void estado_core_inicializar(void) {
     pthread_mutex_init(&mutex_job, NULL);
@@ -20,6 +21,8 @@ void estado_core_inicializar(void) {
     sem_init(&sem_respuesta_syscall, 0, 0);
     core_activo = true;
     esperando_respuesta_syscall = false;
+    respuesta_syscall.cod_op = RESPUESTA_OK;
+    respuesta_syscall.valor = 0;
 }
 
 void estado_core_destruir(void) {
@@ -42,16 +45,39 @@ void syscall_marcar_pendiente(void) {
     pthread_mutex_unlock(&mutex_job);
 }
 
-bool syscall_entregar_respuesta(void) {
+/** Libera el slot del Job. Requiere mutex_job tomado (orden: job -> interrupción). */
+static void liberar_slot(void) {
+    job_actual.en_ejecucion = false;
+    job_actual.jid = 0;
+    pthread_mutex_lock(&mutex_interrupcion);
+    hay_interrupcion = false;
+    pthread_mutex_unlock(&mutex_interrupcion);
+}
+
+bool syscall_entregar_respuesta(t_cod_op cod_op, uint32_t valor) {
     pthread_mutex_lock(&mutex_job);
     bool pedida = esperando_respuesta_syscall;
     esperando_respuesta_syscall = false;
+    if (pedida) {
+        respuesta_syscall.cod_op = cod_op;
+        respuesta_syscall.valor = valor;
+        if (cod_op == RESPUESTA_ERROR) {
+            liberar_slot();
+        }
+    }
     pthread_mutex_unlock(&mutex_job);
 
     if (pedida) {
         sem_post(&sem_respuesta_syscall);
     }
     return pedida;
+}
+
+t_respuesta_syscall syscall_obtener_respuesta(void) {
+    pthread_mutex_lock(&mutex_job);
+    t_respuesta_syscall respuesta = respuesta_syscall;
+    pthread_mutex_unlock(&mutex_job);
+    return respuesta;
 }
 
 void core_detener(void) {
@@ -66,10 +92,6 @@ void core_detener(void) {
 
 void job_liberar(void) {
     pthread_mutex_lock(&mutex_job);
-    job_actual.en_ejecucion = false;
-    job_actual.jid = 0;
-    pthread_mutex_lock(&mutex_interrupcion);
-    hay_interrupcion = false;
-    pthread_mutex_unlock(&mutex_interrupcion);
+    liberar_slot();
     pthread_mutex_unlock(&mutex_job);
 }

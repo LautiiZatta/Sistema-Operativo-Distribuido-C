@@ -9,6 +9,7 @@
 #include "largo_plazo.h"
 #include "corto_plazo.h"
 #include "comunicaciones.h"
+#include "servicios.h"
 #include "servidor_cores.h"
 
 static void lanzar_hilo(void* (*rutina)(void*), char* nombre) {
@@ -36,19 +37,23 @@ int main(int argc, char* argv[]) {
     conectar_a_placa();
     conectar_a_storage();
 
-    // 3. Job inicial en NEW: toma el JID 0 de proximo_jid(). El path viaja tal
+    // 3. Servicios bloqueantes (Loader, Labeler, Logger) y worker de Page Fault
+    servicios_inicializar();
+
+    // 4. Job inicial en NEW: toma el JID 0 de proximo_jid(). El path viaja tal
     //    cual se recibió por parámetro (la Placa lo resuelve).
     crear_job(argv[2]);
 
-    // 4. Planificadores: largo plazo (NEW -> READY) y corto plazo (READY -> EXEC)
+    // 5. Planificadores: largo plazo (NEW -> READY) y corto plazo (READY -> EXEC)
     lanzar_hilo(hilo_largo_plazo, "largo plazo");
     lanzar_hilo(hilo_corto_plazo, "corto plazo");
 
-    // 5. Servidor de Cores (bloquea para siempre)
+    // 6. Servidor de Cores (bloquea para siempre)
     iniciar_servidor_cores();
 
     // Limpieza (nunca se llega acá en ejecución normal)
     cerrar_conexiones();
+    servicios_finalizar();
     largo_plazo_finalizar();
     cores_finalizar();
     colas_finalizar();

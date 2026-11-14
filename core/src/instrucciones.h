@@ -8,7 +8,7 @@
 /**
  * @file instrucciones.h
  * @brief Decode (string -> t_instruccion) y Execute de las instrucciones
- *        básicas del Core (D-CC2-3). Las syscalls las resuelve el ciclo.
+ *        básicas del Core (D-CC2-3). Syscalls (syscalls.c) e instrucciones de entrenamiento (entrenamiento.c) van aparte.
  */
 
 /**

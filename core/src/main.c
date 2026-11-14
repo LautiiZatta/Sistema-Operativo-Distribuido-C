@@ -6,6 +6,7 @@
 #include "comunicaciones.h"
 #include "estado_core.h"
 #include "ciclo_instruccion.h"
+#include "mmu.h"
 
 int main(int argc, char* argv[]) {
     if (argc != 3) {
@@ -18,6 +19,14 @@ int main(int argc, char* argv[]) {
     // El Core es cliente del Planificador y de la Placa (ver diagrama de arquitectura).
     conectar_a_planificador();
     conectar_a_placa();
+
+    // CC3: el tamaño de página no está en el config del Core, lo informa la Placa.
+    if (!mmu_inicializar()) {
+        log_error(logger, "No se pudo obtener el tamaño de página de la Placa");
+        cerrar_conexiones();
+        finalizar();
+        return EXIT_FAILURE;
+    }
 
     estado_core_inicializar();
 
