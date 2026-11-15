@@ -1,12 +1,14 @@
 #include "comunicaciones.h"
 #include "inicializar.h"
 #include "filesystem.h"
+#include "directory.h"
 
 #include <utils/servidor.h> 
 #include <pthread.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #include <stdlib.h>
+#include <string.h>
 
 typedef enum {
     CREAR_ARCHIVO = 1,
@@ -30,10 +32,20 @@ static void* atender_cliente(void* void_args) {
 
         switch (op_code) {
             case CREAR_ARCHIVO: {
-                log_info(logger, "Solicitud recibida: CREAR_ARCHIVO");
-         
-                int resultado = 1; // 1 = Éxito
+                int largo_nombre;
+                recv(cliente_fd, &largo_nombre, sizeof(int), 0);
+
+                char* nombre_archivo = malloc(largo_nombre + 1);
+                recv(cliente_fd, nombre_archivo, largo_nombre, 0);
+                nombre_archivo[largo_nombre] = '\0';
+
+                log_info(logger, "Solicitud recibida: CREAR_ARCHIVO -> Archivo: %s", nombre_archivo);
+
+                int resultado = crear_metadata_archivo(nombre_archivo);
+
                 send(cliente_fd, &resultado, sizeof(int), 0);
+
+                free(nombre_archivo);
                 break;
             }
             case LEER_BLOQUE: {
@@ -67,9 +79,26 @@ static void* atender_cliente(void* void_args) {
                 free(buffer);
                 break;
             }
-            case TRUNCAR_ARCHIVO:
-                log_info(logger, "Solicitud recibida: TRUNCAR_ARCHIVO");
+            case TRUNCAR_ARCHIVO: {
+                int largo_nombre;
+                recv(cliente_fd, &largo_nombre, sizeof(int), 0);
+
+                char* nombre_archivo = malloc(largo_nombre + 1);
+                recv(cliente_fd, nombre_archivo, largo_nombre, 0);
+                nombre_archivo[largo_nombre] = '\0';
+
+                int nuevo_tamanio;
+                recv(cliente_fd, &nuevo_tamanio, sizeof(int), 0);
+
+                log_info(logger, "Solicitud recibida: TRUNCAR_ARCHIVO -> Archivo: %s, Nuevo Tamaño: %d", nombre_archivo, nuevo_tamanio);
+
+                int resultado = procesar_truncar_archivo(nombre_archivo, nuevo_tamanio);
+
+                send(cliente_fd, &resultado, sizeof(int), 0);
+
+                free(nombre_archivo);
                 break;
+            }
             default:
                 log_warning(logger, "Operación desconocida recibida por socket: %d", op_code);
                 break;
@@ -81,12 +110,12 @@ static void* atender_cliente(void* void_args) {
 }
 
 void iniciar_servidor_storage(void) {
-    int servidor_fd = iniciar_servidor(config->puerto_escucha); // Función provista por tu utils
+    int servidor_fd = iniciar_servidor(config->puerto_escucha); 
     log_info(logger, "Storage escuchando conexiones en el puerto %s", config->puerto_escucha);
 
     while (1) {
         int* cliente_fd = malloc(sizeof(int));
-        *cliente_fd = esperar_cliente(servidor_fd); // Función provista por tu utils
+        *cliente_fd = esperar_cliente(servidor_fd); 
 
         pthread_t hilo;
         pthread_create(&hilo, NULL, atender_cliente, cliente_fd);
