@@ -15,13 +15,17 @@ static int params_requeridos(t_tipo_instruccion tipo) {
     case LOAD_BATCH: return 3;  // archivo, registro DL, registro tamaño
     case LABEL:
     case REPORT:     return 2;  // registro DL, registro tamaño
+    case SAVE_CHECKPOINT:
+    case LOAD_CHECKPOINT: return 3;  // nombre, registro DL, registro tamaño
+    case DELETE_CHECKPOINT: return 1;  // nombre
     default:         return 0;
     }
 }
 
 bool syscall_es_soportada(t_tipo_instruccion tipo) {
     return tipo == INIT_JOB || tipo == ALLOC || tipo == FREE || tipo == LOAD_BATCH
-        || tipo == LABEL || tipo == REPORT || tipo == EXIT;
+        || tipo == LABEL || tipo == REPORT || tipo == SAVE_CHECKPOINT
+        || tipo == LOAD_CHECKPOINT || tipo == DELETE_CHECKPOINT || tipo == EXIT;
 }
 
 /**
@@ -91,13 +95,18 @@ static t_resultado_ciclo ejecutar_free(t_instruccion* instruccion, uint32_t jid,
     return esperar_no_bloqueante(jid, "FREE", &respuesta);
 }
 
+/** LOAD_BATCH y los CHECKPOINT traen primero el archivo / nombre, después DL y tamaño. */
+static bool lleva_nombre(t_tipo_instruccion tipo) {
+    return tipo == LOAD_BATCH || tipo == SAVE_CHECKPOINT || tipo == LOAD_CHECKPOINT;
+}
+
 /**
- * LOAD_BATCH / LABEL / REPORT: traduce [DL, DL + tamaño) (Page Fault -> se
+ * LOAD_BATCH / LABEL / REPORT / SAVE_CHECKPOINT / LOAD_CHECKPOINT: traduce [DL, DL + tamaño) (Page Fault -> se
  * devuelve el Job sin PC++), aplica PC++ y manda la syscall con el contexto y
  * las direcciones físicas. No se deslockea: lo hace el Planificador al terminar.
  */
 static t_resultado_ciclo ejecutar_bloqueante(t_instruccion* instruccion, uint32_t jid, t_contexto* ctx) {
-    int base = instruccion->tipo == LOAD_BATCH ? 1 : 0;  // LOAD_BATCH trae el archivo primero
+    int base = lleva_nombre(instruccion->tipo) ? 1 : 0;
     uint32_t direccion_logica = valor_operando(ctx, instruccion->params[base]);
     uint32_t tamanio = valor_operando(ctx, instruccion->params[base + 1]);
 
@@ -117,6 +126,14 @@ static t_resultado_ciclo ejecutar_bloqueante(t_instruccion* instruccion, uint32_
         enviado = enviar_sys_load_batch(fd_planificador, jid, ctx, instruccion->params[0], tamanio,
                                         traduccion.cant_rangos, traduccion.rangos);
         break;
+    case SAVE_CHECKPOINT:
+        enviado = enviar_sys_save_checkpoint(fd_planificador, jid, ctx, instruccion->params[0], tamanio,
+                                             traduccion.cant_rangos, traduccion.rangos);
+        break;
+    case LOAD_CHECKPOINT:
+        enviado = enviar_sys_load_checkpoint(fd_planificador, jid, ctx, instruccion->params[0], tamanio,
+                                             traduccion.cant_rangos, traduccion.rangos);
+        break;
     case LABEL:
         enviado = enviar_sys_label(fd_planificador, jid, ctx, tamanio,
                                    traduccion.cant_rangos, traduccion.rangos);
@@ -130,6 +147,17 @@ static t_resultado_ciclo ejecutar_bloqueante(t_instruccion* instruccion, uint32_
 
     if (enviado != 0) {
         log_error(logger, "No se pudo enviar %s del JID %u", instruccion->nombre, jid);
+        return CICLO_FATAL;
+    }
+    return CICLO_JOB_SALE;
+}
+
+/** DELETE_CHECKPOINT: no toca memoria. PC++ y se devuelve el Job con el nombre. */
+static t_resultado_ciclo ejecutar_delete_checkpoint(t_instruccion* instruccion, uint32_t jid, t_contexto* ctx) {
+    ctx->PC++;
+    job_liberar();
+    if (enviar_sys_delete_checkpoint(fd_planificador, jid, ctx, instruccion->params[0]) != 0) {
+        log_error(logger, "No se pudo enviar DELETE_CHECKPOINT del JID %u", jid);
         return CICLO_FATAL;
     }
     return CICLO_JOB_SALE;
@@ -152,7 +180,11 @@ t_resultado_ciclo syscall_ejecutar(t_instruccion* instruccion, uint32_t jid, t_c
     case LOAD_BATCH:
     case LABEL:
     case REPORT:
+    case SAVE_CHECKPOINT:
+    case LOAD_CHECKPOINT:
         return ejecutar_bloqueante(instruccion, jid, ctx);
+    case DELETE_CHECKPOINT:
+        return ejecutar_delete_checkpoint(instruccion, jid, ctx);
     case EXIT:
         ctx->PC++;  // la instrucción terminó
         return desalojo_por_exit(jid, ctx);

@@ -30,12 +30,8 @@ static t_resultado_ciclo ejecutar(t_instruccion* instruccion, uint32_t jid, t_co
     case BACKWARD:
     case UPDATE:
         return entrenamiento_ejecutar(instruccion, jid, ctx);
-    case UNKNOWN:
-        log_warning(logger, "JID %u - Instrucción desconocida '%s'. Se trata como NOOP.",
-                    jid, instruccion->nombre);
-        return CICLO_CONTINUA;
     default:
-        log_warning(logger, "JID %u - %s todavía no está implementada (Checkpoints, CP4). Se trata como NOOP.",
+        log_warning(logger, "JID %u - Instrucción desconocida '%s'. Se trata como NOOP.",
                     jid, instruccion->nombre);
         return CICLO_CONTINUA;
     }
