@@ -9,6 +9,7 @@
  *        operación y handshake inicial de identificación (CC1).
  *        Extendido para CC2: Planificador <-> Core (dispatch, syscalls, interrupciones).
  *        Extendido para CC3: Memoria dinámica, paginación bajo demanda y servicios I/O.
+ *        Extendido para Checkpoints: Core -> Planificador -> Storage.
  */
 
 /**
@@ -67,6 +68,21 @@ typedef enum {
     RESPUESTA_LECTURA,   //!< Placa -> Core/Planif: { uint32 tamanio, void* bytes }
     ESCRIBIR_MEMORIA,    //!< Core/Planif -> Placa: { uint32 jid, uint32 dir_fisica, uint32 tamanio, void* bytes } -> RESPUESTA_OK
     DESLOCKEAR_PAGINAS,  //!< Core/Planif -> Placa: { uint32 jid } -> RESPUESTA_OK
+
+    // Checkpoints: Core -> Planificador (syscalls bloqueantes: el Job deja el Core con PC++ y no hay respuesta).
+    // Las páginas del rango llegan lockeadas: el Planificador deslockea al terminar (igual que LOAD_BATCH).
+    SYS_SAVE_CHECKPOINT,   //!< Core -> Planif: { uint32 jid, t_contexto ctx, string nombre, uint32 tamanio_total, uint32 cant_rangos, [uint32 dir_fisica, uint32 tamanio]... }
+    SYS_LOAD_CHECKPOINT,   //!< Core -> Planif: mismo formato que SYS_SAVE_CHECKPOINT
+    SYS_DELETE_CHECKPOINT, //!< Core -> Planif: { uint32 jid, t_contexto ctx, string nombre }
+
+    // Checkpoints: Planificador <-> Storage (request/response por la conexión del Planificador).
+    STORAGE_SAVE,             //!< Planif -> Storage: { string nombre, uint32 tamanio, void* bytes } -> RESPUESTA_OK | STORAGE_SIN_ESPACIO | STORAGE_DIRECTORIO_LLENO
+    STORAGE_LOAD,             //!< Planif -> Storage: { string nombre } -> STORAGE_CONTENIDO | STORAGE_INEXISTENTE
+    STORAGE_DELETE,           //!< Planif -> Storage: { string nombre } -> RESPUESTA_OK | STORAGE_INEXISTENTE
+    STORAGE_CONTENIDO,        //!< Storage -> Planif: { uint32 tamanio, void* bytes } (contenido completo del Checkpoint)
+    STORAGE_SIN_ESPACIO,      //!< Storage -> Planif: sin payload. No hay bloques libres suficientes: se finaliza el Job.
+    STORAGE_DIRECTORIO_LLENO, //!< Storage -> Planif: sin payload. No hay entradas libres en el directorio: se finaliza el Job.
+    STORAGE_INEXISTENTE,      //!< Storage -> Planif: sin payload. LOAD: se finaliza el Job. DELETE: el Job sigue.
 
     RESPUESTA_ERROR = 0xFFFE, //!< Respuesta de error genérica, sin payload (ej.: CREAR_JOB con archivo inexistente o ALLOC sin espacio en Offload)
     RESPUESTA_OK = 0xFFFF,    //!< Respuesta OK genérica, sin payload (valor fijo por compatibilidad)
@@ -278,5 +294,91 @@ int recibir_respuesta_lectura(int fd, void* destino, uint32_t tamanio_esperado);
 
 /** Envía DESLOCKEAR_PAGINAS: { jid }. Retorna 0 si OK. */
 int enviar_deslockear_paginas(int fd, uint32_t jid);
+
+// ------------------------- Checkpoints: Core -> Planificador -------------------------
+
+/**
+ * @struct t_sys_checkpoint
+ * @brief Syscall de Checkpoint ya deserializada (lado Planificador).
+ *        Para SYS_DELETE_CHECKPOINT, tamanio_total y cant_rangos valen 0 y rangos es NULL.
+ */
+typedef struct {
+    t_cod_op tipo;           //!< SYS_SAVE_CHECKPOINT | SYS_LOAD_CHECKPOINT | SYS_DELETE_CHECKPOINT
+    uint32_t jid;
+    t_contexto ctx;          //!< Contexto con el PC ya incrementado por el Core
+    char* nombre;            //!< malloc
+    uint32_t tamanio_total;  //!< Bytes a guardar / cargar
+    uint32_t cant_rangos;
+    t_rango_fisico* rangos;  //!< malloc, o NULL si cant_rangos == 0
+} t_sys_checkpoint;
+
+/** Envía SYS_SAVE_CHECKPOINT: { jid, ctx, nombre, tamanio_total, cant_rangos, rangos }. Retorna 0 si OK. */
+int enviar_sys_save_checkpoint(int fd, uint32_t jid, t_contexto* ctx, char* nombre, uint32_t tamanio_total, uint32_t cant_rangos, t_rango_fisico* rangos);
+
+/** Envía SYS_LOAD_CHECKPOINT: { jid, ctx, nombre, tamanio_total, cant_rangos, rangos }. Retorna 0 si OK. */
+int enviar_sys_load_checkpoint(int fd, uint32_t jid, t_contexto* ctx, char* nombre, uint32_t tamanio_total, uint32_t cant_rangos, t_rango_fisico* rangos);
+
+/** Envía SYS_DELETE_CHECKPOINT: { jid, ctx, nombre }. Retorna 0 si OK. */
+int enviar_sys_delete_checkpoint(int fd, uint32_t jid, t_contexto* ctx, char* nombre);
+
+/**
+ * @brief Deserializa una syscall de Checkpoint de un paquete ya recibido (el
+ *        Planificador demultiplexa por opcode y le pasa el paquete).
+ * @return Struct recién creada (liberar con sys_checkpoint_destruir), o NULL si
+ *         el opcode no es SYS_SAVE/LOAD/DELETE_CHECKPOINT.
+ */
+t_sys_checkpoint* recibir_sys_checkpoint(t_paquete* paquete);
+
+void sys_checkpoint_destruir(t_sys_checkpoint* syscall);
+
+// ------------------------- Checkpoints: Planificador <-> Storage -------------------------
+
+/**
+ * @struct t_pedido_storage
+ * @brief Pedido del Planificador ya deserializado (lado Storage).
+ *        Para STORAGE_LOAD y STORAGE_DELETE, tamanio vale 0 y contenido es NULL.
+ */
+typedef struct {
+    t_cod_op tipo;    //!< STORAGE_SAVE | STORAGE_LOAD | STORAGE_DELETE
+    char* nombre;     //!< malloc
+    uint32_t tamanio; //!< Bytes de contenido (sólo STORAGE_SAVE)
+    void* contenido;  //!< malloc, o NULL si tamanio == 0
+} t_pedido_storage;
+
+/** Envía STORAGE_SAVE: { nombre, tamanio, bytes }. Retorna 0 si OK. */
+int enviar_storage_save(int fd, char* nombre, uint32_t tamanio, const void* contenido);
+
+/** Envía STORAGE_LOAD: { nombre }. Retorna 0 si OK. */
+int enviar_storage_load(int fd, char* nombre);
+
+/** Envía STORAGE_DELETE: { nombre }. Retorna 0 si OK. */
+int enviar_storage_delete(int fd, char* nombre);
+
+/**
+ * @brief Deserializa un pedido del Planificador de un paquete ya recibido (lado Storage).
+ * @return Struct recién creada (liberar con pedido_storage_destruir), o NULL si
+ *         el opcode no es STORAGE_SAVE/LOAD/DELETE.
+ */
+t_pedido_storage* recibir_pedido_storage(t_paquete* paquete);
+
+void pedido_storage_destruir(t_pedido_storage* pedido);
+
+/** Envía STORAGE_CONTENIDO: { tamanio, bytes }. Respuesta a STORAGE_LOAD. Retorna 0 si OK. */
+int enviar_storage_contenido(int fd, uint32_t tamanio, const void* contenido);
+
+/**
+ * @brief Envía una respuesta sin payload: RESPUESTA_OK, STORAGE_SIN_ESPACIO,
+ *        STORAGE_DIRECTORIO_LLENO o STORAGE_INEXISTENTE. Retorna 0 si OK.
+ */
+int enviar_respuesta_storage(int fd, t_cod_op respuesta);
+
+/**
+ * @brief Espera la respuesta del Storage a un pedido (lado Planificador).
+ * @param tamanio_out    Si llegó STORAGE_CONTENIDO, se setea al tamaño. Puede ser NULL para SAVE/DELETE.
+ * @param contenido_out  Si llegó STORAGE_CONTENIDO, buffer malloc'eado (NULL si tamaño 0). El caller hace free.
+ * @return El opcode recibido (RESPUESTA_OK, STORAGE_CONTENIDO, STORAGE_SIN_ESPACIO,
+ *         STORAGE_DIRECTORIO_LLENO, STORAGE_INEXISTENTE), o -1 ante desconexión u opcode inesperado.
+ */
+int recibir_respuesta_storage(int fd, uint32_t* tamanio_out, void** contenido_out);
 
 #endif /* UTILS_PROTOCOLO_H_ */

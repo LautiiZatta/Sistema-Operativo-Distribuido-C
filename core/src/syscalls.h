@@ -15,9 +15,10 @@
  *
  * No bloqueantes (el ciclo espera la respuesta y sigue): INIT_JOB, ALLOC, FREE.
  * Bloqueantes (el Job deja el Core con PC++ y no hay respuesta): LOAD_BATCH,
- * LABEL, REPORT; se traduce el rango antes de devolver el Job y sus páginas
- * quedan lockeadas hasta que el Planificador termine el servicio.
- * EXIT: PC++ y SYS_EXIT. Los CHECKPOINT quedan para CP4.
+ * LABEL, REPORT, SAVE_CHECKPOINT y LOAD_CHECKPOINT; se traduce el rango antes
+ * de devolver el Job y sus páginas quedan lockeadas hasta que el Planificador
+ * termine. DELETE_CHECKPOINT es bloqueante pero sólo manda el nombre.
+ * EXIT: PC++ y SYS_EXIT.
  */
 
 /** true si el tipo es una syscall que resuelve este módulo. */

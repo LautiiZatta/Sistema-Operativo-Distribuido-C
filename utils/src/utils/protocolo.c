@@ -493,3 +493,178 @@ int enviar_deslockear_paginas(int fd, uint32_t jid) {
     paquete_destruir(paquete);
     return r;
 }
+// ------------------------- Checkpoints: Core -> Planificador -------------------------
+
+static int enviar_sys_checkpoint_con_rangos(int fd, t_cod_op tipo, uint32_t jid, t_contexto* ctx,
+                                            char* nombre, uint32_t tamanio_total,
+                                            uint32_t cant_rangos, t_rango_fisico* rangos) {
+    t_paquete* paquete = paquete_crear(tipo);
+    paquete_agregar_uint32(paquete, jid);
+    paquete_agregar_contexto(paquete, ctx);
+    paquete_agregar_string(paquete, nombre != NULL ? nombre : "");
+    paquete_agregar_uint32(paquete, tamanio_total);
+    paquete_agregar_rangos(paquete, cant_rangos, rangos);
+    int r = paquete_enviar(paquete, fd);
+    paquete_destruir(paquete);
+    return r;
+}
+
+int enviar_sys_save_checkpoint(int fd, uint32_t jid, t_contexto* ctx, char* nombre,
+                               uint32_t tamanio_total, uint32_t cant_rangos, t_rango_fisico* rangos) {
+    return enviar_sys_checkpoint_con_rangos(fd, SYS_SAVE_CHECKPOINT, jid, ctx, nombre,
+                                            tamanio_total, cant_rangos, rangos);
+}
+
+int enviar_sys_load_checkpoint(int fd, uint32_t jid, t_contexto* ctx, char* nombre,
+                               uint32_t tamanio_total, uint32_t cant_rangos, t_rango_fisico* rangos) {
+    return enviar_sys_checkpoint_con_rangos(fd, SYS_LOAD_CHECKPOINT, jid, ctx, nombre,
+                                            tamanio_total, cant_rangos, rangos);
+}
+
+int enviar_sys_delete_checkpoint(int fd, uint32_t jid, t_contexto* ctx, char* nombre) {
+    t_paquete* paquete = paquete_crear(SYS_DELETE_CHECKPOINT);
+    paquete_agregar_uint32(paquete, jid);
+    paquete_agregar_contexto(paquete, ctx);
+    paquete_agregar_string(paquete, nombre != NULL ? nombre : "");
+    int r = paquete_enviar(paquete, fd);
+    paquete_destruir(paquete);
+    return r;
+}
+
+t_sys_checkpoint* recibir_sys_checkpoint(t_paquete* paquete) {
+    t_cod_op tipo = paquete->codigo_operacion;
+    if (tipo != SYS_SAVE_CHECKPOINT && tipo != SYS_LOAD_CHECKPOINT && tipo != SYS_DELETE_CHECKPOINT) {
+        return NULL;
+    }
+    t_sys_checkpoint* syscall = calloc(1, sizeof(t_sys_checkpoint));
+    syscall->tipo = tipo;
+    syscall->jid = buffer_leer_uint32(paquete->buffer);
+    buffer_leer_contexto(paquete->buffer, &syscall->ctx);
+    syscall->nombre = buffer_leer_string(paquete->buffer);
+    if (tipo != SYS_DELETE_CHECKPOINT) {
+        syscall->tamanio_total = buffer_leer_uint32(paquete->buffer);
+        syscall->rangos = buffer_leer_rangos(paquete->buffer, &syscall->cant_rangos);
+    }
+    return syscall;
+}
+
+void sys_checkpoint_destruir(t_sys_checkpoint* syscall) {
+    if (syscall == NULL) {
+        return;
+    }
+    free(syscall->nombre);
+    free(syscall->rangos);
+    free(syscall);
+}
+
+// ------------------------- Checkpoints: Planificador <-> Storage -------------------------
+
+static int enviar_solo_nombre(int fd, t_cod_op tipo, char* nombre) {
+    t_paquete* paquete = paquete_crear(tipo);
+    paquete_agregar_string(paquete, nombre != NULL ? nombre : "");
+    int r = paquete_enviar(paquete, fd);
+    paquete_destruir(paquete);
+    return r;
+}
+
+int enviar_storage_save(int fd, char* nombre, uint32_t tamanio, const void* contenido) {
+    t_paquete* paquete = paquete_crear(STORAGE_SAVE);
+    paquete_agregar_string(paquete, nombre != NULL ? nombre : "");
+    paquete_agregar_uint32(paquete, tamanio);
+    if (tamanio > 0 && contenido != NULL) {
+        paquete_agregar(paquete, (void*) contenido, tamanio);
+    }
+    int r = paquete_enviar(paquete, fd);
+    paquete_destruir(paquete);
+    return r;
+}
+
+int enviar_storage_load(int fd, char* nombre) {
+    return enviar_solo_nombre(fd, STORAGE_LOAD, nombre);
+}
+
+int enviar_storage_delete(int fd, char* nombre) {
+    return enviar_solo_nombre(fd, STORAGE_DELETE, nombre);
+}
+
+t_pedido_storage* recibir_pedido_storage(t_paquete* paquete) {
+    t_cod_op tipo = paquete->codigo_operacion;
+    if (tipo != STORAGE_SAVE && tipo != STORAGE_LOAD && tipo != STORAGE_DELETE) {
+        return NULL;
+    }
+    t_pedido_storage* pedido = calloc(1, sizeof(t_pedido_storage));
+    pedido->tipo = tipo;
+    pedido->nombre = buffer_leer_string(paquete->buffer);
+    if (tipo == STORAGE_SAVE) {
+        pedido->tamanio = buffer_leer_uint32(paquete->buffer);
+        if (pedido->tamanio > 0) {
+            pedido->contenido = malloc(pedido->tamanio);
+            buffer_leer(paquete->buffer, pedido->contenido, pedido->tamanio);
+        }
+    }
+    return pedido;
+}
+
+void pedido_storage_destruir(t_pedido_storage* pedido) {
+    if (pedido == NULL) {
+        return;
+    }
+    free(pedido->nombre);
+    free(pedido->contenido);
+    free(pedido);
+}
+
+int enviar_storage_contenido(int fd, uint32_t tamanio, const void* contenido) {
+    t_paquete* paquete = paquete_crear(STORAGE_CONTENIDO);
+    paquete_agregar_uint32(paquete, tamanio);
+    if (tamanio > 0 && contenido != NULL) {
+        paquete_agregar(paquete, (void*) contenido, tamanio);
+    }
+    int r = paquete_enviar(paquete, fd);
+    paquete_destruir(paquete);
+    return r;
+}
+
+int enviar_respuesta_storage(int fd, t_cod_op respuesta) {
+    t_paquete* paquete = paquete_crear(respuesta);
+    int r = paquete_enviar(paquete, fd);
+    paquete_destruir(paquete);
+    return r;
+}
+
+int recibir_respuesta_storage(int fd, uint32_t* tamanio_out, void** contenido_out) {
+    t_paquete* paquete = NULL;
+    if (paquete_recibir(fd, &paquete) != RECEPCION_OK) {
+        return -1;
+    }
+    int cod_op = (int) paquete->codigo_operacion;
+    switch (cod_op) {
+    case STORAGE_CONTENIDO: {
+        uint32_t tamanio = buffer_leer_uint32(paquete->buffer);
+        void* contenido = NULL;
+        if (tamanio > 0) {
+            contenido = malloc(tamanio);
+            buffer_leer(paquete->buffer, contenido, tamanio);
+        }
+        if (tamanio_out != NULL) {
+            *tamanio_out = tamanio;
+        }
+        if (contenido_out != NULL) {
+            *contenido_out = contenido;
+        } else {
+            free(contenido);
+        }
+        break;
+    }
+    case RESPUESTA_OK:
+    case STORAGE_SIN_ESPACIO:
+    case STORAGE_DIRECTORIO_LLENO:
+    case STORAGE_INEXISTENTE:
+        break;
+    default:
+        cod_op = -1;
+        break;
+    }
+    paquete_destruir(paquete);
+    return cod_op;
+}
