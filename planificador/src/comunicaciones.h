@@ -8,7 +8,8 @@
  * @file comunicaciones.h
  * @brief El Planificador es cliente de la Placa y del Storage.
  *        Varios hilos le piden cosas a la Placa por el mismo fd, así que cada
- *        pedido (send + recv de la respuesta) va bajo mutex_placa.
+ *        pedido (send + recv de la respuesta) va bajo mutex_placa. Los pedidos
+ *        al Storage van bajo su propio mutex.
  */
 
 extern int fd_placa;
@@ -50,6 +51,25 @@ bool placa_leer_memoria(uint32_t jid, uint32_t dir_fisica, uint32_t tamanio, voi
 
 /** DESLOCKEAR_PAGINAS { jid } y espera RESPUESTA_OK. */
 bool placa_deslockear_paginas(uint32_t jid);
+
+/**
+ * @brief STORAGE_SAVE { nombre, tamanio, bytes } y espera la respuesta.
+ * @return RESPUESTA_OK, STORAGE_SIN_ESPACIO o STORAGE_DIRECTORIO_LLENO; -1 si el Storage no respondió.
+ */
+int storage_guardar(char* nombre, uint32_t tamanio, const void* contenido);
+
+/**
+ * @brief STORAGE_LOAD { nombre } y espera la respuesta.
+ * @param contenido_out Si retorna STORAGE_CONTENIDO, buffer malloc'eado (NULL si tamaño 0). El caller hace free.
+ * @return STORAGE_CONTENIDO o STORAGE_INEXISTENTE; -1 si el Storage no respondió.
+ */
+int storage_cargar(char* nombre, uint32_t* tamanio_out, void** contenido_out);
+
+/**
+ * @brief STORAGE_DELETE { nombre } y espera la respuesta.
+ * @return RESPUESTA_OK o STORAGE_INEXISTENTE; -1 si el Storage no respondió.
+ */
+int storage_eliminar(char* nombre);
 
 void cerrar_conexiones(void);
 

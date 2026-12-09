@@ -17,19 +17,31 @@ int fd_storage = -1;
 /** Serializa los pedidos a la Placa: cubre el par pedido/respuesta completo. */
 static pthread_mutex_t mutex_placa = PTHREAD_MUTEX_INITIALIZER;
 
-static int conectar_a(char* ip, char* puerto, char* nombre_destino) {
+/** Serializa los pedidos al Storage: cubre el par pedido/respuesta completo. */
+static pthread_mutex_t mutex_storage = PTHREAD_MUTEX_INITIALIZER;
+
+/** Conecta y hace el handshake. Retorna el fd, o -1 (con log ERROR) si falla. */
+static int conectar_con_handshake(char* ip, char* puerto, char* nombre_destino) {
     int fd = crear_conexion(ip, puerto, REINTENTOS_CONEXION, ESPERA_REINTENTO_MS);
     if (fd == -1) {
         log_error(logger, "No se pudo conectar a %s en %s:%s", nombre_destino, ip, puerto);
-        exit(EXIT_FAILURE);
+        return -1;
     }
     // El Planificador no tiene identificador -> string vacío en el handshake.
     if (enviar_handshake(fd, MODULO_PLANIFICADOR, "") != 0) {
         log_error(logger, "El handshake con %s falló", nombre_destino);
         cerrar_conexion(fd);
-        exit(EXIT_FAILURE);
+        return -1;
     }
     log_info(logger, "## Módulo: %s", nombre_destino);
+    return fd;
+}
+
+static int conectar_a(char* ip, char* puerto, char* nombre_destino) {
+    int fd = conectar_con_handshake(ip, puerto, nombre_destino);
+    if (fd == -1) {
+        exit(EXIT_FAILURE);
+    }
     return fd;
 }
 
@@ -152,6 +164,58 @@ bool placa_deslockear_paginas(uint32_t jid) {
         log_error(logger, "La Placa no confirmó DESLOCKEAR_PAGINAS del JID %u", jid);
     }
     return r == 0;
+}
+
+// ------------------------- Storage -------------------------
+
+/**
+ * Envía un pedido al Storage y espera su respuesta, todo bajo mutex_storage.
+ * Si la conexión se cayó (por ejemplo, el Storage se reinició), reconecta y
+ * reintenta una vez: repetir el pedido es seguro porque SAVE reescribe el mismo
+ * contenido, y un DELETE repetido a lo sumo responde STORAGE_INEXISTENTE.
+ */
+static int storage_pedido(t_cod_op tipo, char* nombre, uint32_t tamanio, const void* contenido,
+                          uint32_t* tamanio_out, void** contenido_out) {
+    pthread_mutex_lock(&mutex_storage);
+    int respuesta = -1;
+    for (int intento = 0; intento < 2 && respuesta == -1; intento++) {
+        if (fd_storage == -1) {
+            fd_storage = conectar_con_handshake(config->ip_storage, config->puerto_storage, "STORAGE");
+            if (fd_storage == -1) {
+                break;
+            }
+        }
+
+        int enviado;
+        switch (tipo) {
+        case STORAGE_SAVE: enviado = enviar_storage_save(fd_storage, nombre, tamanio, contenido); break;
+        case STORAGE_LOAD: enviado = enviar_storage_load(fd_storage, nombre); break;
+        default: enviado = enviar_storage_delete(fd_storage, nombre); break;
+        }
+        if (enviado == 0) {
+            respuesta = recibir_respuesta_storage(fd_storage, tamanio_out, contenido_out);
+        }
+        if (respuesta == -1) {
+            log_error(logger, "Se perdió la conexión con el Storage durante el pedido del Checkpoint \"%s\"",
+                      nombre);
+            cerrar_conexion(fd_storage);
+            fd_storage = -1;
+        }
+    }
+    pthread_mutex_unlock(&mutex_storage);
+    return respuesta;
+}
+
+int storage_guardar(char* nombre, uint32_t tamanio, const void* contenido) {
+    return storage_pedido(STORAGE_SAVE, nombre, tamanio, contenido, NULL, NULL);
+}
+
+int storage_cargar(char* nombre, uint32_t* tamanio_out, void** contenido_out) {
+    return storage_pedido(STORAGE_LOAD, nombre, 0, NULL, tamanio_out, contenido_out);
+}
+
+int storage_eliminar(char* nombre) {
+    return storage_pedido(STORAGE_DELETE, nombre, 0, NULL, NULL, NULL);
 }
 
 void cerrar_conexiones(void) {

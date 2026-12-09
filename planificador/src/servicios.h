@@ -6,7 +6,8 @@
 /**
  * @file servicios.h
  * @brief Servicios propios bloqueantes del Planificador (Loader, Labeler, Logger)
- *        y worker de atención de Page Faults. Cada servicio tiene su propia cola
+ *        y workers de atención de Page Faults y de Checkpoints (pedidos al
+ *        Storage). Cada servicio tiene su propia cola
  *        FIFO y atiende una única petición por vez.
  */
 
@@ -23,7 +24,12 @@ typedef struct {
     uint32_t nro_pagina;
 } t_pedido_page_fault;
 
-/** Inicializa las colas FIFO, semáforos y lanza los 4 hilos workers. */
+typedef struct {
+    t_pcb* pcb;
+    t_sys_checkpoint* syscall;  //!< Lo libera el worker.
+} t_pedido_checkpoint;
+
+/** Inicializa las colas FIFO, semáforos y lanza los hilos workers. */
 void servicios_inicializar(void);
 
 /** Libera colas y semáforos de los servicios. */
@@ -43,5 +49,8 @@ void servicios_encolar_logger(t_pcb* pcb, uint32_t tamanio_total,
 
 /** Encola un pedido de carga de página por Page Fault. */
 void servicios_encolar_page_fault(t_pcb* pcb, uint32_t nro_pagina);
+
+/** Encola un pedido de Checkpoint (SAVE / LOAD / DELETE) al Storage. Transfiere propiedad de `syscall`. */
+void servicios_encolar_checkpoint(t_pcb* pcb, t_sys_checkpoint* syscall);
 
 #endif /* PLANIFICADOR_SERVICIOS_H_ */

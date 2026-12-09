@@ -6,7 +6,7 @@
 /**
  * @file syscalls.h
  * @brief Lo que pide un Core por su socket (INIT_JOB, EXIT, ALLOC, FREE,
- *        LOAD_BATCH, LABEL, REPORT, devolución por quantum o Page Fault)
+ *        LOAD_BATCH, LABEL, REPORT, Checkpoints, devolución por quantum o Page Fault)
  *        y su desconexión. Corre en el hilo de atención de ese Core.
  */
 
@@ -34,6 +34,12 @@ void handle_sys_label(t_core_conectado* core, uint32_t jid, t_contexto* ctx,
 /** REPORT: guarda contexto, EXEC -> BLOCKED, libera el Core y encola en Logger. */
 void handle_sys_report(t_core_conectado* core, uint32_t jid, t_contexto* ctx,
                        uint32_t tamanio_total, uint32_t cant_rangos, t_rango_fisico* rangos);
+
+/**
+ * SAVE_CHECKPOINT / LOAD_CHECKPOINT / DELETE_CHECKPOINT: guarda contexto, EXEC -> BLOCKED,
+ * libera el Core y encola el pedido al Storage. Transfiere la propiedad de `syscall`.
+ */
+void handle_sys_checkpoint(t_core_conectado* core, t_sys_checkpoint* syscall);
 
 /** CTX_UPDATE: guarda el contexto, atiende EXIT / QUANTUM / PAGE_FAULT y libera el Core. */
 void handle_ctx_update(t_core_conectado* core, uint32_t jid, t_contexto* ctx,

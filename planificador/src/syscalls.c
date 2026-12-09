@@ -142,6 +142,18 @@ void handle_sys_report(t_core_conectado* core, uint32_t jid, t_contexto* ctx,
     servicios_encolar_logger(pcb, tamanio_total, cant_rangos, rangos);
 }
 
+void handle_sys_checkpoint(t_core_conectado* core, t_sys_checkpoint* syscall) {
+    const char* nombre_syscall = syscall->tipo == SYS_SAVE_CHECKPOINT ? "SAVE_CHECKPOINT"
+                               : syscall->tipo == SYS_LOAD_CHECKPOINT ? "LOAD_CHECKPOINT"
+                                                                      : "DELETE_CHECKPOINT";
+    t_pcb* pcb = bloquear_job_por_syscall(core, syscall->jid, &syscall->ctx, nombre_syscall);
+    if (pcb == NULL) {
+        sys_checkpoint_destruir(syscall);
+        return;
+    }
+    servicios_encolar_checkpoint(pcb, syscall);
+}
+
 void handle_ctx_update(t_core_conectado* core, uint32_t jid, t_contexto* ctx,
                        uint8_t motivo, uint32_t nro_pagina) {
     t_pcb* pcb = core_tomar_job(core, jid);

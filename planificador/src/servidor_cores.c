@@ -96,6 +96,15 @@ static void atender_paquete(t_core_conectado* core, t_paquete* paquete) {
         handle_sys_report(core, jid, &ctx, tamanio_total, cant_rangos, rangos);
         break;
     }
+    case SYS_SAVE_CHECKPOINT:
+    case SYS_LOAD_CHECKPOINT:
+    case SYS_DELETE_CHECKPOINT: {
+        t_sys_checkpoint* syscall = recibir_sys_checkpoint(paquete);
+        if (syscall != NULL) {
+            handle_sys_checkpoint(core, syscall);
+        }
+        break;
+    }
     case CTX_UPDATE: {
         uint32_t jid = buffer_leer_uint32(paquete->buffer);
         t_contexto ctx;
