@@ -295,7 +295,13 @@ static void* hilo_page_fault(void* arg) {
             continue;
         }
 
-        placa_cargar_pagina(pf->pcb->jid, pf->nro_pagina);
+        // Una caída de la Placa ya finaliza el Planificador. Un error de la
+        // Placa (todos los marcos lockeados, sin víctima) no es fatal: el Job
+        // vuelve a READY y reintenta el acceso cuando se liberen páginas.
+        if (!placa_cargar_pagina(pf->pcb->jid, pf->nro_pagina)) {
+            log_warning(logger, "## (%u) - No se pudo cargar la página %u: vuelve a READY para reintentar",
+                        pf->pcb->jid, pf->nro_pagina);
+        }
 
         t_estado anterior = pcb_mover_estado(pf->pcb, READY);
         log_cambio_estado(pf->pcb->jid, anterior, READY);
