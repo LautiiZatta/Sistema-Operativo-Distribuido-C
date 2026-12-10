@@ -11,14 +11,16 @@
 #include <sys/socket.h>
 
 // Reintento de conexión acotado: tolera que el Planificador/Placa todavía no
-// estén levantados, sin colgarse para siempre (design.md D10 / DA2).
-#define REINTENTOS_CONEXION 5
+// estén levantados (hasta 60 s), sin colgarse para siempre (design.md D10 / DA2).
+#define REINTENTOS_CONEXION 60
 #define ESPERA_REINTENTO_MS 1000
 
 int fd_planificador = -1;
 int fd_placa = -1;
 
 static int conectar_a(char* ip, char* puerto, char* nombre_destino) {
+    log_info(logger, "Conectando a %s en %s:%s (hasta %d intentos)", nombre_destino, ip, puerto,
+             REINTENTOS_CONEXION);
     int fd = crear_conexion(ip, puerto, REINTENTOS_CONEXION, ESPERA_REINTENTO_MS);
     if (fd == -1) {
         log_error(logger, "No se pudo conectar a %s en %s:%s", nombre_destino, ip, puerto);
