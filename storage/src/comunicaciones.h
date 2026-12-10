@@ -4,7 +4,7 @@
 /**
  * @file comunicaciones.h
  * @brief El Storage es servidor: sólo lo consulta el Planificador.
- *        En CC1 sólo handshake + prueba de serialización.
+ *        Atiende STORAGE_SAVE / STORAGE_LOAD / STORAGE_DELETE (utils/protocolo.h).
  */
 
 /** Levanta el servidor multihilo. Bloquea aceptando conexiones. */

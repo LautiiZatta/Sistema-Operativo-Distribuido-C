@@ -46,6 +46,12 @@ void inicializar(char* ruta_config) {
     config->retardo_acceso_bloque = leer_clave_obligatoria_int("RETARDO_ACCESO_BLOQUE");
     config->retardo_commit        = leer_clave_obligatoria_int("RETARDO_COMMIT");
 
+    int tb = config->tam_bloque;
+    if (tb < 32 || (tb & (tb - 1)) != 0) {
+        fprintf(stderr, "TAM_BLOQUE inválido: %d (debe ser potencia de 2, desde 32)\n", tb);
+        exit(EXIT_FAILURE);
+    }
+
     t_log_level nivel = log_level_from_string(config->log_level);
     if (((int) nivel) == -1) {
         fprintf(stderr, "LOG_LEVEL inválido: %s\n", config->log_level);
